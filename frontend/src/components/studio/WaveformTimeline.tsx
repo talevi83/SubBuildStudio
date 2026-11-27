@@ -1,17 +1,31 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AudioWaveform, ChevronDown, ChevronUp, Loader2, RefreshCw, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  AudioWaveform,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Scissors,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { api } from '../../services/api';
 import { useJobStore } from '../../store/useJobStore';
 import { useT } from '../../i18n';
 import { isActiveStatus } from '../../types';
 import type { SubtitleSegment, WaveformData } from '../../types';
 import {
+  MIN_RANGE_DURATION,
   ZOOM_LEVELS,
   applySegmentDrag,
   clampTime,
   computeSameLaneBounds,
   computeTimeWindow,
   getLaneLayout,
+  hitTestWaveformRangeHandle,
   hitTestWaveformSegment,
   roundMs,
   type DragMode,
@@ -52,7 +66,8 @@ function formatSignedDelta(deltaSec: number): string {
 }
 
 interface DragState {
-  kind: 'segment' | 'seek';
+  kind: 'segment' | 'seek' | 'range-create' | 'range-resize';
+  rangeEdge?: 'range-start' | 'range-end';
   segId?: number;
   segIndex?: number;
   mode?: DragMode;
@@ -72,7 +87,7 @@ interface DragState {
 }
 
 interface DragOverlayInfo {
-  kind: 'seek' | 'segment';
+  kind: 'seek' | 'segment' | 'range';
   mode?: DragMode;
   segIndex?: number;
   x: number;
@@ -98,6 +113,9 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
   const previewSegmentTiming = useJobStore((s) => s.previewSegmentTiming);
   const updateSegment = useJobStore((s) => s.updateSegment);
   const subtitleOverlayMode = useJobStore((s) => s.subtitleOverlayMode);
+  const waveformRange = useJobStore((s) => s.waveformRange);
+  const setWaveformRange = useJobStore((s) => s.setWaveformRange);
+  const openRerunStageDialog = useJobStore((s) => s.openRerunStageDialog);
   const t = useT();
 
   const [visible, setVisible] = useState<boolean>(() => {
@@ -108,6 +126,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
     }
   });
   const [windowSec, setWindowSec] = useState<number>(15);
+  const [rangeMode, setRangeMode] = useState<boolean>(false);
   const [retryNonce, setRetryNonce] = useState(0);
   const [cursorStyle, setCursorStyle] = useState<string>('pointer');
   const [waveformState, setWaveformState] = useState<{
@@ -263,7 +282,8 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
     const toX = (tSec: number) => ((tSec - viewStart) / span) * w;
 
     // Time ticks
-    const tickStep = span <= 10 ? 1 : span <= 25 ? 2 : 5;
+    const tickStep =
+      span <= 10 ? 1 : span <= 25 ? 2 : span <= 70 ? 5 : span <= 160 ? 15 : span <= 360 ? 30 : 60;
     const firstTick = Math.ceil(viewStart / tickStep) * tickStep;
     ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textBaseline = 'middle';
@@ -393,6 +413,39 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
       }
     }
 
+    // Selected waveform range [start, end] for targeted stage execution
+    if (waveformRange && waveformRange.end > viewStart && waveformRange.start < viewEnd) {
+      const rx1 = clampTime(toX(waveformRange.start), 0, w);
+      const rx2 = clampTime(toX(waveformRange.end), 0, w);
+      const rw = Math.max(2, rx2 - rx1);
+
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.24)';
+      ctx.fillRect(rx1, 0, rw, layout.rulerHeight);
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+      ctx.fillRect(rx1, layout.rulerHeight, rw, h - layout.rulerHeight);
+
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 2;
+      if (waveformRange.start >= viewStart && waveformRange.start <= viewEnd) {
+        const sx = toX(waveformRange.start);
+        ctx.beginPath();
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, h);
+        ctx.stroke();
+        ctx.fillStyle = '#10b981';
+        ctx.fillRect(sx, 0, 6, 11);
+      }
+      if (waveformRange.end >= viewStart && waveformRange.end <= viewEnd) {
+        const ex = toX(waveformRange.end);
+        ctx.beginPath();
+        ctx.moveTo(ex, 0);
+        ctx.lineTo(ex, h);
+        ctx.stroke();
+        ctx.fillStyle = '#10b981';
+        ctx.fillRect(ex - 6, 0, 6, 11);
+      }
+    }
+
     // Seek drag range band and preview line
     if (dragOverlay?.kind === 'seek' && dragOverlay.targetTime != null) {
       const originX = clampTime(toX(currentTime), 0, w);
@@ -457,6 +510,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
     selectedSegmentIndex,
     subtitleOverlayMode,
     dragOverlay,
+    waveformRange,
   ]);
 
   const getCanvasCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -468,16 +522,85 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
     return { x, y, width };
   };
 
+  const setRangeInAtPlayhead = () => {
+    const start = roundMs(clampTime(currentTime, 0, Math.max(0, effectiveDuration - MIN_RANGE_DURATION)));
+    const fallbackEnd = roundMs(
+      clampTime(start + Math.min(30, Math.max(5, effectiveDuration - start)), start + MIN_RANGE_DURATION, effectiveDuration)
+    );
+    const end =
+      waveformRange && waveformRange.end >= start + MIN_RANGE_DURATION ? waveformRange.end : fallbackEnd;
+    setWaveformRange({ start, end });
+  };
+
+  const setRangeOutAtPlayhead = () => {
+    const end = roundMs(clampTime(currentTime, MIN_RANGE_DURATION, effectiveDuration));
+    const fallbackStart = roundMs(clampTime(end - Math.min(30, end), 0, end - MIN_RANGE_DURATION));
+    const start =
+      waveformRange && waveformRange.start <= end - MIN_RANGE_DURATION ? waveformRange.start : fallbackStart;
+    setWaveformRange({ start, end });
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
     const { x, y, width } = getCanvasCoords(e);
-    const hit = hitTestWaveformSegment(x, y, width, layout, hasOnscreen, viewStart, viewEnd, segments);
 
     try {
       e.currentTarget.setPointerCapture?.(e.pointerId);
     } catch {
       /* ignore in jsdom */
     }
+
+    const clickTime = clampTime(
+      viewStart + (x / Math.max(1, width)) * (viewEnd - viewStart),
+      0,
+      effectiveDuration
+    );
+
+    if (!isRunning) {
+      const rangeEdge = hitTestWaveformRangeHandle(x, width, viewStart, viewEnd, waveformRange);
+      if (rangeEdge && waveformRange) {
+        dragRef.current = {
+          kind: 'range-resize',
+          rangeEdge,
+          startClientX: e.clientX,
+          startX: x,
+          currentX: x,
+          origStart: waveformRange.start,
+          origEnd: waveformRange.end,
+          previewStart: waveformRange.start,
+          previewEnd: waveformRange.end,
+          minBound: 0,
+          maxBound: effectiveDuration,
+          viewStart,
+          viewEnd,
+          width,
+          moved: false,
+        };
+        return;
+      }
+
+      if (rangeMode || e.shiftKey) {
+        dragRef.current = {
+          kind: 'range-create',
+          startClientX: e.clientX,
+          startX: x,
+          currentX: x,
+          origStart: clickTime,
+          origEnd: clickTime,
+          previewStart: clickTime,
+          previewEnd: clickTime,
+          minBound: 0,
+          maxBound: effectiveDuration,
+          viewStart,
+          viewEnd,
+          width,
+          moved: false,
+        };
+        return;
+      }
+    }
+
+    const hit = hitTestWaveformSegment(x, y, width, layout, hasOnscreen, viewStart, viewEnd, segments);
 
     if (hit && hit.segment.id != null && !isRunning) {
       const { minBound, maxBound } = computeSameLaneBounds(
@@ -508,20 +631,15 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
       return;
     }
 
-    const initialSeekTime = clampTime(
-      viewStart + (x / Math.max(1, width)) * (viewEnd - viewStart),
-      0,
-      effectiveDuration
-    );
     dragRef.current = {
       kind: 'seek',
       startClientX: e.clientX,
       startX: x,
       currentX: x,
-      origStart: initialSeekTime,
-      origEnd: initialSeekTime,
-      previewStart: initialSeekTime,
-      previewEnd: initialSeekTime,
+      origStart: clickTime,
+      origEnd: clickTime,
+      previewStart: clickTime,
+      previewEnd: clickTime,
       minBound: 0,
       maxBound: effectiveDuration,
       viewStart,
@@ -535,6 +653,17 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
     const drag = dragRef.current;
     if (!drag) {
       const { x, y, width } = getCanvasCoords(e);
+      if (!isRunning) {
+        const rangeEdge = hitTestWaveformRangeHandle(x, width, viewStart, viewEnd, waveformRange);
+        if (rangeEdge) {
+          setCursorStyle('ew-resize');
+          return;
+        }
+        if (rangeMode || e.shiftKey) {
+          setCursorStyle('crosshair');
+          return;
+        }
+      }
       const hit = !isRunning
         ? hitTestWaveformSegment(x, y, width, layout, hasOnscreen, viewStart, viewEnd, segments)
         : null;
@@ -551,6 +680,45 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
     const { x } = getCanvasCoords(e);
     const clampedX = clampTime(x, 0, drag.width);
     drag.currentX = clampedX;
+
+    if (drag.kind === 'range-create' || drag.kind === 'range-resize') {
+      const pointerTime = roundMs(
+        clampTime(
+          drag.viewStart + (clampedX / Math.max(1, drag.width)) * (drag.viewEnd - drag.viewStart),
+          0,
+          effectiveDuration
+        )
+      );
+      let lo: number;
+      let hi: number;
+      if (drag.kind === 'range-create') {
+        lo = Math.min(drag.origStart, pointerTime);
+        hi = Math.max(drag.origStart, pointerTime);
+      } else if (drag.rangeEdge === 'range-start') {
+        lo = clampTime(pointerTime, 0, drag.origEnd - MIN_RANGE_DURATION);
+        hi = drag.origEnd;
+      } else {
+        lo = drag.origStart;
+        hi = clampTime(pointerTime, drag.origStart + MIN_RANGE_DURATION, effectiveDuration);
+      }
+      if (hi - lo < MIN_RANGE_DURATION) {
+        hi = Math.min(effectiveDuration, lo + MIN_RANGE_DURATION);
+        lo = Math.max(0, hi - MIN_RANGE_DURATION);
+      }
+      drag.previewStart = roundMs(lo);
+      drag.previewEnd = roundMs(hi);
+      setWaveformRange({ start: drag.previewStart, end: drag.previewEnd });
+      setDragOverlay({
+        kind: 'range',
+        x: clampedX,
+        startX: clampTime(drag.startX, 0, drag.width),
+        width: drag.width,
+        deltaSec: roundMs(drag.previewEnd - drag.previewStart),
+        startTime: drag.previewStart,
+        endTime: drag.previewEnd,
+      });
+      return;
+    }
 
     if (drag.kind === 'seek') {
       const targetTime = roundMs(
@@ -620,6 +788,25 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
     if (!drag) return;
 
     const { x, width } = getCanvasCoords(e);
+    if (drag.kind === 'range-create' || drag.kind === 'range-resize') {
+      if (!drag.moved) {
+        const targetTime = clampTime(
+          drag.viewStart + (x / Math.max(1, width)) * (drag.viewEnd - drag.viewStart),
+          0,
+          effectiveDuration
+        );
+        onSeek(roundMs(targetTime));
+        return;
+      }
+      if (drag.previewEnd - drag.previewStart >= MIN_RANGE_DURATION) {
+        setWaveformRange({ start: drag.previewStart, end: drag.previewEnd });
+        if (drag.kind === 'range-create') {
+          setRangeMode(false);
+        }
+      }
+      return;
+    }
+
     if (drag.kind === 'seek') {
       const targetTime = clampTime(
         drag.viewStart + (x / Math.max(1, width)) * (drag.viewEnd - drag.viewStart),
@@ -704,6 +891,44 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
                 {t('waveform.unavailable')}
               </button>
             )}
+            {!isRunning && activeJob?.job_kind !== 'sync' && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  data-testid="waveform-range-mode-toggle"
+                  onClick={() => setRangeMode((m) => !m)}
+                  title={t('waveform.selectRangeHint')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
+                    rangeMode
+                      ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/50'
+                      : 'bg-surface text-zinc-300 border-line hover:text-white hover:border-zinc-600'
+                  }`}
+                >
+                  <Scissors className="w-3 h-3 text-emerald-400" />
+                  <span>{rangeMode ? t('waveform.selectRangeActive') : t('waveform.selectRange')}</span>
+                </button>
+                <div className="inline-flex items-center bg-surface border border-line rounded overflow-hidden" dir="ltr">
+                  <button
+                    type="button"
+                    data-testid="waveform-range-set-in"
+                    onClick={setRangeInAtPlayhead}
+                    title={t('waveform.setRangeIn')}
+                    className="px-1.5 py-0.5 text-[10px] font-mono text-zinc-300 hover:text-emerald-300 hover:bg-emerald-500/10 cursor-pointer border-r border-line"
+                  >
+                    [ IN
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="waveform-range-set-out"
+                    onClick={setRangeOutAtPlayhead}
+                    title={t('waveform.setRangeOut')}
+                    className="px-1.5 py-0.5 text-[10px] font-mono text-zinc-300 hover:text-emerald-300 hover:bg-emerald-500/10 cursor-pointer"
+                  >
+                    OUT ]
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="flex items-center gap-1 bg-surface border border-line rounded-md px-1 py-0.5" dir="ltr">
               <button
                 type="button"
@@ -717,7 +942,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
               <span className="text-[10px] font-mono text-zinc-300 px-1 min-w-[28px] text-center" data-testid="waveform-zoom-label">
-                {windowSec}s
+                {windowSec > 60 && windowSec % 60 === 0 ? `${windowSec / 60}m` : `${windowSec}s`}
               </span>
               <button
                 type="button"
@@ -734,6 +959,53 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
           </div>
         )}
       </div>
+
+      {visible && waveformRange && (
+        <div
+          data-testid="waveform-range-bar"
+          className="px-3 py-1 bg-emerald-950/35 border-b border-emerald-500/25 flex items-center justify-between gap-2 flex-wrap text-[11px]"
+        >
+          <div className="flex items-center gap-2 text-emerald-200">
+            <span className="font-medium">{t('waveform.rangeLabel')}</span>
+            <button
+              type="button"
+              onClick={() => onSeek(waveformRange.start)}
+              title={t('waveform.jumpRangeStart')}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 font-mono text-emerald-100 cursor-pointer"
+              dir="ltr"
+            >
+              <Play className="w-2.5 h-2.5 fill-current" />
+              {formatPreciseTime(waveformRange.start)} – {formatPreciseTime(waveformRange.end)}
+            </button>
+            <span className="text-emerald-300/80 font-mono" dir="ltr">
+              ({t('waveform.rangeDuration', { seconds: (waveformRange.end - waveformRange.start).toFixed(1) })})
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {!isRunning && activeJob?.job_kind !== 'sync' && (
+              <button
+                type="button"
+                data-testid="waveform-run-stage-range"
+                onClick={() => openRerunStageDialog({ useRange: true })}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow-sm cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>{t('waveform.runOnRange')}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="waveform-range-clear"
+              onClick={() => setWaveformRange(null)}
+              title={t('waveform.clearRange')}
+              aria-label={t('waveform.clearRange')}
+              className="p-0.5 rounded text-emerald-300/80 hover:text-white hover:bg-emerald-500/20 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {visible && (
         <div ref={containerRef} className="relative w-full overflow-hidden" dir="ltr">
@@ -762,6 +1034,16 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
                     {' '}
                     <span className="text-indigo-300 font-semibold">
                       ({formatSignedDelta(dragOverlay.deltaSec)})
+                    </span>
+                  </>
+                ) : dragOverlay.kind === 'range' ? (
+                  <>
+                    <span>
+                      {formatPreciseTime(dragOverlay.startTime ?? 0)} – {formatPreciseTime(dragOverlay.endTime ?? 0)}
+                    </span>
+                    {' '}
+                    <span className="text-emerald-300 font-semibold">
+                      ({dragOverlay.deltaSec.toFixed(1)}s)
                     </span>
                   </>
                 ) : (

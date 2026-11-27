@@ -25,8 +25,18 @@ import {
   Cpu,
   Users,
   Sparkles,
+  RotateCcw,
 } from 'lucide-react';
-import type { JobStatus, JobUsage, ModelUsage, SyncReport } from '../../types';
+import type { JobStatus, JobUsage, ModelUsage, RerunStageName, SyncReport } from '../../types';
+import { RerunStageDialog } from '../studio/RerunStageDialog';
+
+const RERUNNABLE_STAGES = new Set<JobStatus>([
+  'TRANSCRIBING',
+  'DIARIZING',
+  'SCANNING_ONSCREEN',
+  'REFINING',
+  'TRANSLATING',
+]);
 
 const ALL_STAGES: ReadonlyArray<{ key: JobStatus; icon: React.ComponentType<{ className?: string }> }> = [
   { key: 'PROBING', icon: Search },
@@ -53,6 +63,8 @@ export const LivePipelineBar: React.FC = () => {
   const cancelActiveJob = useJobStore((s) => s.cancelActiveJob);
   const systemInfo = useJobStore((s) => s.systemInfo);
   const stageMessage = useJobStore((s) => s.stageMessage);
+  const waveformRange = useJobStore((s) => s.waveformRange);
+  const openRerunStageDialog = useJobStore((s) => s.openRerunStageDialog);
   const language = useUiStore((s) => s.language);
   const t = useT();
 
@@ -65,9 +77,10 @@ export const LivePipelineBar: React.FC = () => {
   const isQueued = status === 'QUEUED';
   const isRunning = isActiveStatus(status);
 
-  // A translation-only run (Retranslate) shows just the translate step
-  const translateOnly = status === 'TRANSLATING' && activeJob.segments.some((s) => s.id);
+  // A post-completion re-run (Retranslate or Run Stage) keeps existing saved segments on the job
+  const hasSavedSegments = activeJob.segments.some((s) => Boolean(s.id));
   const isSync = activeJob.job_kind === 'sync';
+  const canRerunStages = !isRunning && !isSync && (isCompleted || hasSavedSegments);
   const hasAudioConditioning =
     Boolean(activeJob.vocal_isolation) ||
     activeJob.vocal_isolation_mode === 'auto' ||
@@ -92,7 +105,7 @@ export const LivePipelineBar: React.FC = () => {
       if (activeJob.progress_percent <= 0) return 'idle';
       return order.indexOf(key) < order.indexOf('TRANSCRIBING') ? 'done' : 'idle';
     }
-    if (translateOnly) return key === 'TRANSLATING' ? 'active' : 'done';
+    if (hasSavedSegments) return key === status ? 'active' : 'done';
     const current = order.indexOf(status);
     const idx = order.indexOf(key);
     if (idx < current) return 'done';
@@ -136,18 +149,44 @@ export const LivePipelineBar: React.FC = () => {
           {stages.map((s, idx) => {
             const state = stageState(s.key);
             const Icon = s.icon;
+            const clickable = canRerunStages && RERUNNABLE_STAGES.has(s.key);
             return (
               <React.Fragment key={s.key}>
                 <div
                   data-testid={`pipeline-stage-${s.key}`}
                   data-stage-state={state}
+                  role={clickable ? 'button' : undefined}
+                  tabIndex={clickable ? 0 : undefined}
+                  title={clickable ? t('monitor.clickStageToRerun') : undefined}
+                  onClick={
+                    clickable
+                      ? () =>
+                          openRerunStageDialog({
+                            stage: s.key as RerunStageName,
+                            useRange: Boolean(waveformRange),
+                          })
+                      : undefined
+                  }
+                  onKeyDown={
+                    clickable
+                      ? (e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openRerunStageDialog({
+                              stage: s.key as RerunStageName,
+                              useRange: Boolean(waveformRange),
+                            });
+                          }
+                        }
+                      : undefined
+                  }
                   className={`relative overflow-hidden flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                     state === 'active'
                       ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/40 shadow-sm'
                       : state === 'done'
                       ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                       : 'bg-sunken text-zinc-500 border border-line'
-                  }`}
+                  } ${clickable ? 'cursor-pointer hover:border-indigo-400/60 hover:bg-indigo-500/15' : ''}`}
                 >
                   <Icon
                     className={`w-3.5 h-3.5 ${
@@ -241,6 +280,22 @@ export const LivePipelineBar: React.FC = () => {
           <div className="px-2.5 py-1 rounded bg-zinc-800 border border-zinc-700/60 text-zinc-300 font-semibold text-[11px]">
             {isCuda ? 'CUDA FP16' : 'CPU INT8'}
           </div>
+          {canRerunStages && (
+            <button
+              type="button"
+              data-testid="open-rerun-stage-btn"
+              title={t('monitor.rerunStageTitle')}
+              onClick={() => openRerunStageDialog({ useRange: Boolean(waveformRange) })}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                waveformRange
+                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35'
+                  : 'bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/35'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{waveformRange ? t('monitor.rerunStageRangeBtn') : t('monitor.rerunStageBtn')}</span>
+            </button>
+          )}
           {isRunning && (
             <button
               onClick={cancelActiveJob}
@@ -280,6 +335,8 @@ export const LivePipelineBar: React.FC = () => {
           <span>{activeJob.warning_message}</span>
         </div>
       )}
+
+      <RerunStageDialog />
     </div>
   );
 };

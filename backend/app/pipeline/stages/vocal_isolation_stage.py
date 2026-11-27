@@ -75,6 +75,9 @@ class VocalIsolationStage(PipelineStage):
                     loop,
                 )
 
+        is_sliced = getattr(ctx, "range_start", None) is not None or getattr(ctx, "range_end", None) is not None
+        media_for_demucs = None if is_sliced else ctx.video_path
+
         # Smart Audio Map mode: scan soundtrack first, apply localized conditioning only where needed,
         # and immediately return to OFF everywhere else.
         if v_mode != "on":
@@ -97,13 +100,14 @@ class VocalIsolationStage(PipelineStage):
                     surround_center_extracted=(channels >= 6),
                 )
                 ctx.raise_if_cancelled()
-                conditioned_target = settings.storage_dir / "vocals" / f"{ctx.job_id}.conditioned.wav"
+                cond_suffix = ".slice.conditioned.wav" if is_sliced else ".conditioned.wav"
+                conditioned_target = settings.storage_dir / "vocals" / f"{ctx.job_id}{cond_suffix}"
                 report = await asyncio.to_thread(
                     condition_audio_by_map,
                     ctx.raw_audio_wav_path,
                     conditioned_target,
                     windows,
-                    source_media_path=ctx.video_path,
+                    source_media_path=media_for_demucs,
                     audio_stream_index=ctx.selected_audio_stream,
                     model_name=settings.vocal_isolation_model,
                     cancel_flag=ctx.cancel_flag,
@@ -129,7 +133,11 @@ class VocalIsolationStage(PipelineStage):
                     await on_progress(100.0, None, None, "Smart Audio Map skipped; using standard audio", None)
             return
 
-        target_path = vocal_cache_path(ctx.job_id)
+        target_path = (
+            settings.storage_dir / "vocals" / f"{ctx.job_id}.slice.vocals.wav"
+            if is_sliced
+            else vocal_cache_path(ctx.job_id)
+        )
         if on_progress:
             await on_progress(0.0, None, None, "Preparing vocal isolation...", None)
 
@@ -139,7 +147,7 @@ class VocalIsolationStage(PipelineStage):
                 ctx.raw_audio_wav_path,
                 str(target_path),
                 model_name=settings.vocal_isolation_model,
-                source_media_path=ctx.video_path,
+                source_media_path=media_for_demucs,
                 audio_stream_index=ctx.selected_audio_stream,
                 cancel_flag=ctx.cancel_flag,
                 on_progress=_thread_progress,

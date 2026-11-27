@@ -47,12 +47,21 @@ def _build_command(
     audio_stream_index: int,
     dialogue_mix: bool,
     comms_boost: bool = False,
+    start_time: Optional[float] = None,
+    end_time: Optional[float] = None,
 ) -> List[str]:
+    seek_flags: List[str] = []
+    if start_time is not None and start_time > 0:
+        seek_flags += ["-ss", f"{start_time:.3f}"]
+    if end_time is not None:
+        base = max(0.0, float(start_time or 0.0))
+        seek_flags += ["-t", f"{max(0.5, float(end_time) - base):.3f}"]
     command = [
         get_ffmpeg_bin(),
         "-y",
         "-nostats",
         "-progress", "pipe:1",              # machine-readable progress on stdout
+        *seek_flags,
         *safe_input(str(Path(video_path).resolve())),
         "-map", f"0:a:{audio_stream_index}",
         "-vn",
@@ -120,13 +129,20 @@ async def extract_audio_track(
     on_percent: Optional[Callable[[float], Awaitable[None]]] = None,
     ctx: Optional[PipelineContext] = None,
     comms_boost: bool = False,
+    start_time: Optional[float] = None,
+    end_time: Optional[float] = None,
 ) -> None:
     """Extract one audio stream as 16kHz mono WAV (dialogue-focused for surround, optional comms boost)."""
     dialogue_mix = channels >= 6
+    eff_duration = duration
+    if start_time is not None or end_time is not None:
+        lo = max(0.0, float(start_time or 0.0))
+        hi = float(end_time) if end_time is not None else max(lo + 0.5, duration)
+        eff_duration = max(0.5, hi - lo)
     try:
         await _run_ffmpeg(
-            _build_command(video_path, output_wav_path, audio_stream_index, dialogue_mix, comms_boost),
-            duration, on_percent, ctx,
+            _build_command(video_path, output_wav_path, audio_stream_index, dialogue_mix, comms_boost, start_time, end_time),
+            eff_duration, on_percent, ctx,
         )
     except RuntimeError:
         if not dialogue_mix:
@@ -134,8 +150,8 @@ async def extract_audio_track(
         # Unusual channel layouts have no FC/FL/FR; fall back to ffmpeg's default downmix.
         logger.warning("Dialogue downmix failed; retrying with the default downmix")
         await _run_ffmpeg(
-            _build_command(video_path, output_wav_path, audio_stream_index, False, comms_boost),
-            duration, on_percent, ctx,
+            _build_command(video_path, output_wav_path, audio_stream_index, False, comms_boost, start_time, end_time),
+            eff_duration, on_percent, ctx,
         )
 
 
@@ -208,7 +224,9 @@ class AudioExtractionStage(PipelineStage):
                 except Exception as e:
                     logger.warning(f"Could not extract embedded dialogue track #{track.index}: {e}")
 
-        output_wav = settings.storage_dir / "audio" / f"{ctx.job_id}.wav"
+        is_sliced = getattr(ctx, "range_start", None) is not None or getattr(ctx, "range_end", None) is not None
+        wav_name = f"{ctx.job_id}.slice.wav" if is_sliced else f"{ctx.job_id}.wav"
+        output_wav = settings.storage_dir / "audio" / wav_name
         output_wav.parent.mkdir(parents=True, exist_ok=True)
 
         stream = next((s for s in ctx.audio_streams if s.index == ctx.selected_audio_stream), None)
@@ -237,6 +255,8 @@ class AudioExtractionStage(PipelineStage):
             on_percent=_percent,
             ctx=ctx,
             comms_boost=effective_global_comms,
+            start_time=getattr(ctx, "range_start", None),
+            end_time=getattr(ctx, "range_end", None),
         )
 
         ctx.audio_wav_path = str(output_wav)

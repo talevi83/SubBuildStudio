@@ -117,6 +117,13 @@ class PipelineContext:
     sync_report: Optional[Dict[str, Any]] = None
     # Background burned-in subtitle detection (started right after audio extraction)
     burned_task: Optional[Any] = None
+    # Optional time-range bounds (seconds) when re-running a stage on a marked waveform section
+    range_start: Optional[float] = None
+    range_end: Optional[float] = None
+    force_vision_ocr: bool = False
+    scan_burned_subtitles: bool = False
+    diarize_min_speakers: Optional[int] = None
+    diarize_max_speakers: Optional[int] = None
     # Thread-safe flag so worker threads (Whisper) can observe cancellation
     cancel_flag: threading.Event = field(default_factory=threading.Event)
 

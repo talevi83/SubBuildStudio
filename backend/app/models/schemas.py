@@ -139,6 +139,51 @@ class RetranslateRequest(RequestModel):
     thinking: Optional[str] = Field(default=None, description="Thinking level for this run (default, off, minimal, low, medium, high)")
 
 
+RerunStageName = Literal[
+    "SCANNING_ONSCREEN",
+    "TRANSCRIBING",
+    "DIARIZING",
+    "REFINING",
+    "TRANSLATING",
+]
+
+
+class RerunStageRequest(RequestModel):
+    """Proactively (re-)run a specific pipeline stage from the Studio editor on the whole video or a [start_time, end_time] slice."""
+
+    stage: RerunStageName
+    start_time: Optional[float] = Field(default=None, ge=0.0, description="Optional range start in seconds")
+    end_time: Optional[float] = Field(default=None, ge=0.0, description="Optional range end in seconds")
+    auto_translate: bool = Field(
+        default=True,
+        description="Automatically translate newly added lines when translation is active on the job",
+    )
+    # OCR options
+    onscreen_sensitivity: Optional[int] = Field(default=None, ge=1, le=3)
+    scan_burned_subtitles: bool = Field(
+        default=False,
+        description="Also scan bottom-third crops for burned-in subtitles in the target window",
+    )
+    force_vision: bool = Field(
+        default=True,
+        description="Force AI Vision frame scanning even if an embedded forced track exists",
+    )
+    # Transcription options
+    whisper_model: Optional[str] = None
+    transcription_provider: Optional[str] = None
+    vocal_isolation_mode: Optional[str] = None
+    comms_boost_mode: Optional[str] = None
+    high_speech_sensitivity: Optional[bool] = None
+    # Diarization options
+    min_speakers: Optional[int] = Field(default=None, ge=1, le=20)
+    max_speakers: Optional[int] = Field(default=None, ge=1, le=20)
+    # Translation / AI options
+    rebuild_glossary: bool = False
+    gemini_model: Optional[str] = None
+    thinking: Optional[str] = None
+    gemini_api_key_override: Optional[str] = None
+
+
 class GlossaryCharacterEdit(RequestModel):
     name: str
     target_name: str = ""

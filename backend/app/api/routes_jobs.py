@@ -35,6 +35,7 @@ from app.models.schemas import (
     MergeSpeakersRequest,
     MoveSegmentRequest,
     QAIssueSchema,
+    RerunStageRequest,
     RetimeRequest,
     RetranslateRequest,
     SegmentCreate,
@@ -654,6 +655,79 @@ async def retranslate_job(job_id: str, req: RetranslateRequest, session: Session
         only_indices=only_indices,
         hint=row_hint,
         thinking=thinking,
+    )
+    spawn_background(orchestrator.run())
+    return _job_to_response(job)
+
+
+_RERUN_INITIAL_STATUS = {
+    "SCANNING_ONSCREEN": JobStatus.SCANNING_ONSCREEN,
+    "TRANSCRIBING": JobStatus.EXTRACTING_AUDIO,
+    "DIARIZING": JobStatus.DIARIZING,
+    "REFINING": JobStatus.REFINING,
+    "TRANSLATING": JobStatus.TRANSLATING,
+}
+
+
+@router.post("/{job_id}/rerun-stage", response_model=JobResponse)
+async def rerun_stage_endpoint(job_id: str, req: RerunStageRequest, session: Session = Depends(get_session)):
+    """Proactively re-run a pipeline stage on an existing job (full video or [start_time, end_time] slice)."""
+    thinking = _valid_thinking(req.thinking)
+    if req.whisper_model:
+        _validate_whisper_model(req.whisper_model)
+    if req.transcription_provider:
+        req.transcription_provider = _validate_transcription_provider(req.transcription_provider)
+    if req.vocal_isolation_mode is not None:
+        req.vocal_isolation_mode = _validate_audio_mode(req.vocal_isolation_mode, False, "vocal_isolation_mode")
+    if req.comms_boost_mode is not None:
+        req.comms_boost_mode = _validate_audio_mode(req.comms_boost_mode, False, "comms_boost_mode")
+    if req.gemini_model:
+        _validate_gemini_model(req.gemini_model)
+
+    def prepare() -> Job:
+        with history.job_lock(job_id):
+            job = _get_job_or_404(session, job_id)
+            if PipelineOrchestrator.is_running(job_id) or job.status in ACTIVE_STATUSES:
+                raise HTTPException(status_code=409, detail="This job is still running")
+
+            if req.stage in ("SCANNING_ONSCREEN", "TRANSCRIBING", "DIARIZING"):
+                if not job.video_path or not Path(job.video_path).is_file():
+                    raise HTTPException(status_code=404, detail="Source video file not found")
+            if req.stage in ("DIARIZING", "REFINING", "TRANSLATING") and not job.segments:
+                raise HTTPException(status_code=400, detail="This job has no subtitles to process")
+
+            if req.start_time is not None or req.end_time is not None:
+                lo = max(0.0, float(req.start_time or 0.0))
+                max_dur = float(job.video_duration) if job.video_duration and job.video_duration > 0 else None
+                hi = float(req.end_time) if req.end_time is not None else (max_dur if max_dur is not None else lo)
+                if max_dur is not None:
+                    hi = min(hi, max_dur)
+                if hi - lo < 0.5:
+                    raise HTTPException(status_code=400, detail="Selected range must be at least 0.5 seconds")
+                req.start_time = round(lo, 3)
+                req.end_time = round(hi, 3)
+
+            history.begin(session, job)
+            initial_status = _RERUN_INITIAL_STATUS[req.stage]
+            job.status = initial_status
+            job.current_stage = initial_status.value
+            job.progress_percent = 0.0
+            job.error_message = None
+            job.warning_message = None
+            job.updated_at = _now()
+            session.add(job)
+            session.commit()
+            session.refresh(job)
+            return job
+
+    job = await asyncio.to_thread(prepare)
+    orchestrator = PipelineOrchestrator(
+        job_id=job_id,
+        mode="rerun_stage",
+        api_key=req.gemini_api_key_override,
+        rebuild_glossary=req.rebuild_glossary,
+        thinking=thinking,
+        rerun_req=req,
     )
     spawn_background(orchestrator.run())
     return _job_to_response(job)

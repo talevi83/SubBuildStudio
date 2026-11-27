@@ -33,7 +33,16 @@ def log_job_start(
         def call(c) -> str:
             return f"{c.model} (thinking {c.thinking}{', Flex' if c.flex else ''})"
 
-        run = {"translate": "retranslate", "sync": "sync existing subtitles"}.get(mode, "full run")
+        scope_suffix = ""
+        if getattr(ctx, "range_start", None) is not None or getattr(ctx, "range_end", None) is not None:
+            r0 = float(getattr(ctx, "range_start", 0.0) or 0.0)
+            r1 = float(getattr(ctx, "range_end", ctx.duration) or ctx.duration)
+            scope_suffix = f" [{r0:.1f}s..{r1:.1f}s]"
+        run = {
+            "translate": "retranslate",
+            "sync": "sync existing subtitles",
+            "rerun_stage": f"stage re-run{scope_suffix}",
+        }.get(mode, "full run")
         logger.info(f"===== Job {ctx.job_id}: {run} =====")
         if mode == "sync":
             logger.info(f"Subtitle file: {ctx.sync_file_name} | {len(ctx.sync_cues or [])} lines | "

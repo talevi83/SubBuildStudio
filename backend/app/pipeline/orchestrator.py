@@ -229,6 +229,7 @@ class PipelineOrchestrator:
         only_indices: Optional[List[int]] = None,
         hint: Optional[str] = None,
         thinking: Optional[str] = None,
+        rerun_req: Optional[Any] = None,
     ):
         self.job_id = job_id
         self.mode = mode
@@ -238,6 +239,8 @@ class PipelineOrchestrator:
         self.only_indices = only_indices
         self.hint = hint
         self.thinking = thinking
+        self.rerun_req = rerun_req
+        self._existing_segments: List[Dict[str, Any]] = []
         self.cancel_event = asyncio.Event()
         self.cancel_flag = threading.Event()
         self._gpu_held = False
@@ -401,8 +404,8 @@ class PipelineOrchestrator:
                 ctx.enable_translation = False
             ctx.usage = UsageTracker()
             ctx.flex_state = FlexState()
-            if self.mode == "translate":
-                ctx.refined_segments = [
+            if self.mode in ("translate", "rerun_stage"):
+                loaded_segments = [
                     {
                         "id": s.id,
                         "index": s.index,
@@ -420,8 +423,87 @@ class PipelineOrchestrator:
                     }
                     for s in job.segments
                 ]
+                ctx.refined_segments = [dict(s) for s in loaded_segments]
+                self._existing_segments = [dict(s) for s in loaded_segments]
                 self._remember_text(ctx.refined_segments)
                 self._segments_saved = True
+
+            if self.mode == "rerun_stage" and self.rerun_req is not None:
+                from app.pipeline.stage_rerun import is_in_range
+
+                req = self.rerun_req
+                ctx.range_start = req.start_time
+                ctx.range_end = req.end_time
+                if req.gemini_model:
+                    ctx.gemini_model = req.gemini_model
+                if req.thinking:
+                    ctx.gemini_thinking = req.thinking
+                if req.rebuild_glossary:
+                    ctx.rebuild_glossary = True
+
+                has_translations = bool(
+                    job.enable_translation
+                    or any((s.get("translated_text") or "").strip() for s in self._existing_segments)
+                )
+
+                if req.stage == "SCANNING_ONSCREEN":
+                    ctx.detect_onscreen_text = True
+                    ctx.force_vision_ocr = bool(req.force_vision)
+                    ctx.scan_burned_subtitles = bool(req.scan_burned_subtitles)
+                    if req.onscreen_sensitivity is not None:
+                        ctx.onscreen_sensitivity = int(req.onscreen_sensitivity)
+                    ctx.embedded_dialogue_segments = [
+                        dict(s)
+                        for s in self._existing_segments
+                        if (s.get("segment_type") or "DIALOGUE") != "ON_SCREEN"
+                    ]
+                    ctx.enable_translation = bool(req.auto_translate and has_translations)
+                    if ctx.enable_translation:
+                        ctx.only_indices = []
+                elif req.stage == "TRANSCRIBING":
+                    ctx.use_embedded_subtitles = False
+                    ctx.supplement_with_whisper = False
+                    ctx.detect_onscreen_text = False
+                    if req.whisper_model:
+                        ctx.whisper_model = req.whisper_model
+                    if req.transcription_provider:
+                        ctx.transcription_provider = req.transcription_provider
+                        ctx.effective_transcription_provider = req.transcription_provider
+                    if req.vocal_isolation_mode is not None or req.comms_boost_mode is not None:
+                        eff_v, eff_c = resolve_audio_modes(
+                            vocal_isolation=ctx.vocal_isolation,
+                            vocal_isolation_mode=req.vocal_isolation_mode if req.vocal_isolation_mode is not None else ctx.vocal_isolation_mode,
+                            comms_boost=ctx.comms_boost,
+                            comms_boost_mode=req.comms_boost_mode if req.comms_boost_mode is not None else ctx.comms_boost_mode,
+                        )
+                        ctx.vocal_isolation = (eff_v == "on")
+                        ctx.vocal_isolation_mode = eff_v
+                        ctx.comms_boost = (eff_c == "on")
+                        ctx.comms_boost_mode = eff_c
+                    if req.high_speech_sensitivity is not None:
+                        ctx.high_speech_sensitivity = bool(req.high_speech_sensitivity)
+                    if ctx.range_start is not None or ctx.range_end is not None:
+                        if ctx.range_end is not None and ctx.duration and float(ctx.range_end) < float(ctx.duration) - 30.0:
+                            ctx.skip_end_credits = False
+                    ctx.enable_translation = bool(req.auto_translate and has_translations)
+                    if ctx.enable_translation:
+                        ctx.only_indices = []
+                elif req.stage == "DIARIZING":
+                    ctx.enable_diarization = True
+                    ctx.diarize_min_speakers = req.min_speakers
+                    ctx.diarize_max_speakers = req.max_speakers
+                    ctx.enable_translation = False
+                elif req.stage == "REFINING":
+                    ctx.enable_translation = False
+                elif req.stage == "TRANSLATING":
+                    ctx.enable_translation = True
+                    if ctx.range_start is not None or ctx.range_end is not None:
+                        ctx.only_indices = [
+                            int(s["index"])
+                            for s in ctx.refined_segments
+                            if is_in_range(s, ctx.range_start, ctx.range_end)
+                        ]
+
             self._ctx = ctx
             return ctx
 
@@ -439,6 +521,30 @@ class PipelineOrchestrator:
         translate = TranslateStage(on_batch_persist=self._persist_translations)
         if self.mode == "translate":
             return [(JobStatus.TRANSLATING, translate)]
+        if self.mode == "rerun_stage" and self.rerun_req is not None:
+            from app.pipeline.stage_rerun import RetroactiveDiarizeStage, RetroactiveRefineStage
+
+            req = self.rerun_req
+            if req.stage == "SCANNING_ONSCREEN":
+                out_ocr: List[tuple] = [(JobStatus.SCANNING_ONSCREEN, OnScreenTextStage())]
+                if ctx.enable_translation:
+                    out_ocr.append((JobStatus.TRANSLATING, translate))
+                return out_ocr
+            if req.stage == "TRANSCRIBING":
+                out_tr: List[tuple] = [(JobStatus.EXTRACTING_AUDIO, AudioExtractionStage())]
+                if run_audio_conditioning:
+                    out_tr.append((JobStatus.VOCAL_ISOLATION, VocalIsolationStage()))
+                out_tr.append((JobStatus.TRANSCRIBING, TranscribeStage()))
+                out_tr.append((JobStatus.REFINING, RefineStage()))
+                if ctx.enable_translation:
+                    out_tr.append((JobStatus.TRANSLATING, translate))
+                return out_tr
+            if req.stage == "DIARIZING":
+                return [(JobStatus.DIARIZING, RetroactiveDiarizeStage())]
+            if req.stage == "REFINING":
+                return [(JobStatus.REFINING, RetroactiveRefineStage())]
+            if req.stage == "TRANSLATING":
+                return [(JobStatus.TRANSLATING, translate)]
         if self.mode == "sync":
             stages_sync: List[tuple] = [
                 (JobStatus.PROBING, ProbeStage()),
@@ -532,7 +638,10 @@ class PipelineOrchestrator:
     def _delete_audio(self) -> None:
         for candidate in (
             settings.storage_dir / "audio" / f"{self.job_id}.wav",
+            settings.storage_dir / "audio" / f"{self.job_id}.slice.wav",
             settings.storage_dir / "vocals" / f"{self.job_id}.conditioned.wav",
+            settings.storage_dir / "vocals" / f"{self.job_id}.slice.conditioned.wav",
+            settings.storage_dir / "vocals" / f"{self.job_id}.slice.vocals.wav",
         ):
             try:
                 if candidate.exists():
@@ -817,6 +926,16 @@ class PipelineOrchestrator:
                 weight = STAGE_WEIGHTS[stage_status]
                 base_pct = done_weight / total_weight * 100
 
+                if (
+                    self.mode == "rerun_stage"
+                    and stage_status == JobStatus.TRANSLATING
+                    and ctx.only_indices is not None
+                    and len(ctx.only_indices) == 0
+                ):
+                    logger.info("Skipping TRANSLATING after stage re-run: no target segments in range")
+                    done_weight += weight
+                    continue
+
                 if stage_status == JobStatus.VOCAL_ISOLATION:
                     if not ctx.embedded_dialogue_segments or ctx.supplement_with_whisper or ctx.enable_diarization:
                         if not self._gpu_held:
@@ -853,8 +972,9 @@ class PipelineOrchestrator:
                         audio_streams_json=json.dumps([s.model_dump() for s in ctx.audio_streams]),
                     )
                 elif stage_status == JobStatus.EXTRACTING_AUDIO:
-                    # Sample video frames in the background while the GPU transcribes
-                    OnScreenTextStage.start_frame_sampling(ctx)
+                    if self.mode != "rerun_stage":
+                        # Sample video frames in the background while the GPU transcribes
+                        OnScreenTextStage.start_frame_sampling(ctx)
                     if self.mode == "sync" and settings.sync_detect_burned_in:
                         from app.pipeline.sync_burned import detect_burned_subtitles
 
@@ -872,16 +992,85 @@ class PipelineOrchestrator:
                     except Exception as e:
                         logger.debug(f"Could not unload Whisper model after transcription: {e}")
                     self._release_gpu()
+                    if self.mode == "rerun_stage" and ctx.range_start:
+                        from app.pipeline.stage_rerun import shift_context_after_slice
+
+                        shift_context_after_slice(ctx, float(ctx.range_start))
                     if self.mode != "sync" and not ctx.enable_diarization:  # defer deletion if diarization needs the WAV
                         self._delete_audio()
                     self._update_job(detected_language=ctx.detected_language)
                 elif stage_status == JobStatus.DIARIZING:
-                    if ctx.speakers:
+                    if self.mode == "rerun_stage":
+                        assigned_by_id = {
+                            s["id"]: s.get("speaker")
+                            for s in ctx.refined_segments
+                            if s.get("id") is not None
+                        }
+                        self._adopt_user_edits(ctx.refined_segments)
+                        for s in ctx.refined_segments:
+                            sid = s.get("id")
+                            if sid is not None and sid in assigned_by_id:
+                                s["speaker"] = assigned_by_id[sid]
+                        diarize_fields: Dict[str, Any] = {
+                            "enable_diarization": True,
+                            "speakers_json": json.dumps(ctx.speakers or {}, ensure_ascii=False),
+                        }
+                        if ctx.glossary is not None:
+                            diarize_fields["glossary_json"] = json.dumps(ctx.glossary, ensure_ascii=False)
+                        self._update_job(**diarize_fields)
+                        self._save_segments(ctx.refined_segments)
+                        await self._broadcast({
+                            "event": "SEGMENTS_REFINED",
+                            "stage": JobStatus.DIARIZING.value,
+                            "progress_percent": round(done_weight / total_weight * 100, 1),
+                            "segments_batch": [_segment_payload(self.job_id, s) for s in ctx.refined_segments],
+                        })
+                    elif ctx.speakers:
                         self._update_job(speakers_json=json.dumps(ctx.speakers, ensure_ascii=False))
                     self._delete_audio()
                 elif stage_status == JobStatus.SCANNING_ONSCREEN:
                     await self._stop_frame_sampling(ctx)
+                    if self.mode == "rerun_stage":
+                        from app.pipeline.stage_rerun import merge_ocr_rerun
+
+                        self._adopt_user_edits(self._existing_segments)
+                        merged, new_indices = merge_ocr_rerun(
+                            self._existing_segments,
+                            ctx.onscreen_segments,
+                            ctx.foreign_ocr_segments,
+                            range_start=ctx.range_start,
+                            range_end=ctx.range_end,
+                            allow_overlap=ctx.allow_onscreen_overlap,
+                        )
+                        ctx.refined_segments = merged
+                        if ctx.enable_translation:
+                            ctx.only_indices = new_indices
+                        self._update_job(detect_onscreen_text=True)
+                        self._save_segments(ctx.refined_segments)
+                        await self._broadcast({
+                            "event": "SEGMENTS_REFINED",
+                            "stage": JobStatus.SCANNING_ONSCREEN.value,
+                            "progress_percent": round(done_weight / total_weight * 100, 1),
+                            "segments_batch": [_segment_payload(self.job_id, s) for s in ctx.refined_segments],
+                        })
                 elif stage_status == JobStatus.REFINING:
+                    if self.mode == "rerun_stage" and self.rerun_req is not None:
+                        if self.rerun_req.stage == "TRANSCRIBING":
+                            from app.pipeline.stage_rerun import merge_transcribe_rerun
+
+                            self._adopt_user_edits(self._existing_segments)
+                            merged, new_indices = merge_transcribe_rerun(
+                                self._existing_segments,
+                                ctx.refined_segments,
+                                range_start=ctx.range_start,
+                                range_end=ctx.range_end,
+                                allow_overlap=ctx.allow_onscreen_overlap,
+                            )
+                            ctx.refined_segments = merged
+                            if ctx.enable_translation:
+                                ctx.only_indices = new_indices
+                        else:
+                            self._adopt_user_edits(ctx.refined_segments)
                     if ctx.speakers:
                         self._update_job(speakers_json=json.dumps(ctx.speakers, ensure_ascii=False))
                     self._save_segments(ctx.refined_segments)
@@ -982,22 +1171,35 @@ class PipelineOrchestrator:
             active_pipelines.pop(self.job_id, None)
 
     async def _record_history(self) -> None:
-        """A (re)translation of a finished project becomes one step of its edit history.
+        """A (re)translation or proactive stage re-run of a finished project becomes one step of its edit history.
 
         record_job takes the job's threading.Lock, which a request (e.g. a long /retime) may hold:
         it runs in a worker thread so the event loop never waits on it.
         """
-        if self.mode != "translate" or self._history_recorded:
+        if self.mode not in ("translate", "rerun_stage") or self._history_recorded:
             return
         self._history_recorded = True
         from app.core.edit_history import record_job
 
-        if self.only_indices:
+        if self.mode == "rerun_stage" and self.rerun_req is not None:
+            is_ranged = self.rerun_req.start_time is not None or self.rerun_req.end_time is not None
+            details: Dict[str, Any] = {
+                "stage": self.rerun_req.stage,
+                "scope": "range" if is_ranged else "full",
+            }
+            if self.rerun_req.start_time is not None:
+                details["start_time"] = round(float(self.rerun_req.start_time), 2)
+            if self.rerun_req.end_time is not None:
+                details["end_time"] = round(float(self.rerun_req.end_time), 2)
+            action = "rerun_stage"
+        elif self.only_indices:
             details = {"scope": "rows", "count": len(self.only_indices)}
+            action = "translate"
         else:
             details = {"scope": "failed" if self.only_failed else "all"}
+            action = "translate"
         try:
-            await asyncio.to_thread(record_job, self.job_id, engine, "translate", details)
+            await asyncio.to_thread(record_job, self.job_id, engine, action, details)
         except Exception as e:  # history must never break the pipeline
             logger.warning(f"Could not record edit history for {self.job_id}: {e}")
 
@@ -1025,7 +1227,7 @@ class PipelineOrchestrator:
                 "eta_seconds": eta,
                 "message": msg,
             }
-            if isinstance(extra, RawSegment) and self.mode != "sync":
+            if isinstance(extra, RawSegment) and self.mode not in ("sync", "rerun_stage"):
                 payload["event"] = "SEGMENT_CREATED"
                 payload["segment"] = {
                     "job_id": self.job_id,
@@ -1050,16 +1252,24 @@ class PipelineOrchestrator:
 
     async def _handle_cancellation(self) -> None:
         self._stage_progress_percent = None
-        if self.mode == "translate":
-            # The transcription is intact; only the retranslation was stopped.
+        if self.mode in ("translate", "rerun_stage"):
+            # Existing subtitles remain intact; only the post-run operation was stopped.
+            warn_msg = (
+                "Stage re-run cancelled — existing subtitles were kept."
+                if self.mode == "rerun_stage"
+                else "Translation cancelled — some segments may be untranslated."
+            )
+            short_msg = "Stage re-run cancelled" if self.mode == "rerun_stage" else "Translation cancelled"
             self._update_job(
                 status=JobStatus.COMPLETED,
                 current_stage="COMPLETED",
                 progress_percent=100.0,
-                warning_message="Translation cancelled — some segments may be untranslated.",
+                speed_factor=None,
+                eta_seconds=None,
+                warning_message=warn_msg,
             )
             await self._broadcast({"event": "JOB_COMPLETED", "stage": "COMPLETED", "progress_percent": 100.0,
-                                   "message": "Translation cancelled"})
+                                   "message": short_msg})
             return
         self._update_job(status=JobStatus.CANCELLED, current_stage="CANCELLED", speed_factor=None, eta_seconds=None)
         await self._broadcast({
@@ -1071,6 +1281,23 @@ class PipelineOrchestrator:
 
     async def _handle_failure(self, error_message: str) -> None:
         self._stage_progress_percent = None
+        if self.mode == "rerun_stage":
+            warn_msg = f"Stage re-run failed: {error_message}"
+            self._update_job(
+                status=JobStatus.COMPLETED,
+                current_stage="COMPLETED",
+                progress_percent=100.0,
+                speed_factor=None,
+                eta_seconds=None,
+                warning_message=warn_msg,
+            )
+            await self._broadcast({
+                "event": "JOB_COMPLETED",
+                "stage": "COMPLETED",
+                "progress_percent": 100.0,
+                "message": warn_msg,
+            })
+            return
         self._update_job(status=JobStatus.FAILED, error_message=error_message, speed_factor=None, eta_seconds=None)
         await self._broadcast({
             "event": "JOB_FAILED",
