@@ -1,19 +1,32 @@
-# Weekly update PRs, so security fixes in dependencies (and the SHA-pinned actions) arrive on their own
+# Weekly grouped update PRs; pip version bumps are disabled (open-pull-requests-limit: 0
+# keeps Dependabot security updates active without raising >= minimum floors in requirements).
 version: 2
 updates:
   - package-ecosystem: pip
     directory: /backend
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
   - package-ecosystem: pip
     directory: /packaging
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
   - package-ecosystem: npm
     directory: /frontend
     schedule:
       interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      frontend-deps:
+        patterns:
+          - "*"
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      github-actions:
+        patterns:
+          - "*"
