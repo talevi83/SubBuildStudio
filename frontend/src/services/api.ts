@@ -1,4 +1,4 @@
-import type { ParsedSubtitles, SegmentCreate, SyncCue, SystemInfo, UpdateStatus, UpdateApplyResponse, GpuLibsStatus, ProbeResponse, Job, JobConfig, SubtitleSegment, SegmentPatch, SegmentsChange, QAIssue, SpeakerGuess, StorageReport, StorageCleanResult, SaveNextToVideoResult, EmbedVideoOptions, EmbedVideoStatus, EditHistory, HistoryRestoreResult, Glossary, RetranslateOptions, AppSettings, SettingsResponse, CostEstimate, ModelCheckResponse, WaveformData } from '../types';
+import type { ParsedSubtitles, SegmentCreate, SyncCue, SystemInfo, UpdateStatus, UpdateApplyResponse, GpuLibsStatus, ProbeResponse, Job, JobConfig, SubtitleSegment, SegmentPatch, SegmentsChange, QAIssue, SpeakerGuess, StorageReport, StorageCleanResult, SaveNextToVideoResult, EmbedVideoOptions, EmbedVideoStatus, EditHistory, HistoryRestoreResult, Glossary, RetranslateOptions, RerunStageOptions, AppSettings, SettingsResponse, CostEstimate, ModelCheckResponse, WaveformData } from '../types';
 
 import { hashBlobSha256 } from '../utils/sha256';
 
@@ -181,6 +181,10 @@ export const api = {
 
   retranslate(jobId: string, options: RetranslateOptions): Promise<Job> {
     return request(`${API_BASE}/jobs/${jobId}/translate`, json('POST', options), 'Failed to start translation');
+  },
+
+  rerunStage(jobId: string, options: RerunStageOptions): Promise<Job> {
+    return request(`${API_BASE}/jobs/${jobId}/rerun-stage`, json('POST', options), 'Failed to start stage re-run');
   },
 
   deleteJob(jobId: string): Promise<unknown> {

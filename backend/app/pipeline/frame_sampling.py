@@ -53,14 +53,28 @@ def frame_scale_filter(max_width: int = 640) -> str:
     return f"scale='min({w},iw)':-2:flags=fast_bilinear"
 
 
-async def sample_frames(ctx: PipelineContext, interval: Optional[float] = None) -> List[Frame]:
+async def sample_frames(
+    ctx: PipelineContext,
+    interval: Optional[float] = None,
+    start_time: Optional[float] = None,
+    end_time: Optional[float] = None,
+) -> List[Frame]:
     """
     One ffmpeg pass writes downscaled JPEGs (for Vision OCR) and 64x36 grayscale thumbnails (for scene
-    change / static detection). Runs in the background while Whisper transcribes.
+    change / static detection). Runs in the background while Whisper transcribes, or on a [start_time, end_time]
+    slice when re-running OCR from the Studio editor.
     """
     from app.core.user_settings import load_settings
 
     interval = interval or settings.onscreen_frame_interval
+    lo = start_time if start_time is not None else getattr(ctx, "range_start", None)
+    hi = end_time if end_time is not None else getattr(ctx, "range_end", None)
+    is_sliced = lo is not None or hi is not None
+    base_time = max(0.0, float(lo or 0.0))
+    slice_len: Optional[float] = None
+    if hi is not None:
+        slice_len = max(0.5, float(hi) - base_time)
+
     max_width = int(getattr(load_settings(), "onscreen_frame_max_width", settings.onscreen_frame_max_width) or 640)
     scale_expr = frame_scale_filter(max_width)
     out_dir = frames_dir(ctx.job_id)
@@ -73,10 +87,16 @@ async def sample_frames(ctx: PipelineContext, interval: Optional[float] = None) 
     # 5-10 seconds apart, causing `-discard nokey` to completely skip lower-third chyrons
     # (e.g., speaker names/titles) and brief on-screen text that appear between keyframes.
     input_flags = ["-hwaccel", "auto"]
+    seek_flags: List[str] = []
+    if base_time > 0:
+        seek_flags += ["-ss", f"{base_time:.3f}"]
+    if slice_len is not None:
+        seek_flags += ["-t", f"{slice_len:.3f}"]
 
     command = [
         get_ffmpeg_bin(), "-v", "error", "-nostats", "-y",
         *input_flags,
+        *seek_flags,
         *safe_input(str(Path(ctx.video_path).resolve())),
         "-filter_complex",
         f"[0:v:0]fps=1/{interval},split=2[big][small];"
@@ -105,8 +125,9 @@ async def sample_frames(ctx: PipelineContext, interval: Optional[float] = None) 
         raise RuntimeError(f"Frame sampling failed: {err[-500:]}")
 
     jpgs = sorted(out_dir.glob("f_*.jpg"))
+    scope_note = f" [{base_time:.1f}s..{(base_time + slice_len):.1f}s]" if slice_len is not None else ""
     logger.info(
-        f"Frame sampling for {ctx.job_id}: ffmpeg decoded the video into {len(jpgs)} frame(s) "
+        f"Frame sampling for {ctx.job_id}{scope_note}: ffmpeg decoded the video into {len(jpgs)} frame(s) "
         f"every {interval:g}s in {time.monotonic() - started:.1f}s"
     )
     thumbs = thumbs_path.read_bytes() if thumbs_path.exists() else b""
@@ -135,10 +156,10 @@ async def sample_frames(ctx: PipelineContext, interval: Optional[float] = None) 
             # For static duration tracking, ignore mid-frame speaker head movement unless the
             # whole shot cuts (global_change >= _SCENE_CHANGE) or the lower-third band changes.
             overlay_change = global_change if global_change >= _SCENE_CHANGE else chyron_band_change
-        frames.append(Frame(time=round(i * interval, 3), path=jpg, change=change, overlay_change=overlay_change))
+        frames.append(Frame(time=round(base_time + i * interval, 3), path=jpg, change=change, overlay_change=overlay_change))
         prev = thumb if len(thumb) == size else prev
     _fill_static_runs(frames, interval)
-    if getattr(ctx, "skip_end_credits", True) and thumbs:
+    if not is_sliced and getattr(ctx, "skip_end_credits", True) and thumbs:
         from app.pipeline.credits_detect import detect_visual_credit_spans
 
         ctx.visual_credit_spans = detect_visual_credit_spans(
@@ -169,6 +190,8 @@ def select_frames(
     frames: Sequence[Frame],
     speech: Sequence[Tuple[float, float]],
     budget: int,
+    *,
+    targeted_slice: bool = False,
 ) -> List[Frame]:
     """
     Pick the frames worth sending to Gemini:
@@ -181,6 +204,11 @@ def select_frames(
     """
     speech = sorted(speech)
     starts = [s for s, _ in speech]
+    # On a short targeted slice (<= ~3 min), keep every non-identical frame up to budget so subtle
+    # chyrons or signs during dialogue are never skipped because no hard cut preceded them.
+    if targeted_slice and 0 < len(frames) <= min(budget, 90):
+        non_static = [f for i, f in enumerate(frames) if i == 0 or f.change >= _STATIC]
+        return non_static[:budget]
     extended_post_cut = len(frames) > 20
     picked: Dict[int, int] = {}  # frame index -> priority (lower = more important)
     for i, f in enumerate(frames):

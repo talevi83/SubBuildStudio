@@ -399,6 +399,39 @@ export interface RetranslateOptions {
 
 export type Gender = 'male' | 'female' | 'group';
 
+export type RerunStageName =
+  | 'SCANNING_ONSCREEN'
+  | 'TRANSCRIBING'
+  | 'DIARIZING'
+  | 'REFINING'
+  | 'TRANSLATING';
+
+export interface WaveformRange {
+  start: number;
+  end: number;
+}
+
+export interface RerunStageOptions {
+  stage: RerunStageName;
+  start_time?: number | null;
+  end_time?: number | null;
+  onscreen_sensitivity?: number;
+  scan_burned_subtitles?: boolean;
+  force_vision?: boolean;
+  auto_translate?: boolean;
+  whisper_model?: string;
+  transcription_provider?: TranscriptionProvider;
+  vocal_isolation_mode?: AudioProcessingMode;
+  comms_boost_mode?: AudioProcessingMode;
+  high_speech_sensitivity?: boolean;
+  min_speakers?: number;
+  max_speakers?: number;
+  gemini_model?: string;
+  thinking?: ThinkingLevel;
+  rebuild_glossary?: boolean;
+  gemini_api_key_override?: string;
+}
+
 export type SegmentPatch = Partial<
   Pick<SubtitleSegment, 'start_time' | 'end_time' | 'original_text' | 'translated_text' | 'speaker'>
 >;
@@ -770,13 +803,24 @@ export type HistoryAction =
   | 'retime'
   | 'translate'
   | 'diarize'
+  | 'rerun_stage'
   | 'external';
 
 /** One step of a project's edit history (the subtitles as they were after it) */
 export interface HistoryEntry {
   id: number;
   action: HistoryAction | string;
-  details: { index?: number; count?: number; from?: number; to?: number; scope?: string; fields?: string[] };
+  details: {
+    index?: number;
+    count?: number;
+    from?: number;
+    to?: number;
+    scope?: string;
+    stage?: string;
+    start_time?: number;
+    end_time?: number;
+    fields?: string[];
+  };
   created_at: string;
   segment_count: number;
 }

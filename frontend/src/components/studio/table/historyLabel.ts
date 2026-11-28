@@ -16,6 +16,7 @@ const ACTION_KEYS: Record<string, MessageKey> = {
   shift_time: 'history.shift_time',
   move: 'history.move',
   retime: 'history.retime',
+  diarize: 'history.diarize',
   external: 'history.external',
 };
 
@@ -29,6 +30,13 @@ export function historyLabel(t: Translate, entry: HistoryEntry): string {
   if (entry.action === 'translate') {
     if (d.scope === 'rows') return t('history.translate_rows', vars);
     return t(d.scope === 'failed' ? 'history.translate_failed' : 'history.translate_all');
+  }
+  if (entry.action === 'rerun_stage') {
+    const stageKey = d.stage ? (`stages.${d.stage}` as MessageKey) : ('stages.SCANNING_ONSCREEN' as MessageKey);
+    const stageName = t(stageKey);
+    return d.scope === 'range'
+      ? t('history.rerun_stage_range', { stage: stageName })
+      : t('history.rerun_stage_full', { stage: stageName });
   }
   return t(ACTION_KEYS[entry.action] ?? 'history.unknown', vars);
 }

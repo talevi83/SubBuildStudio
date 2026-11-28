@@ -1,7 +1,8 @@
-import type { SubtitleSegment } from '../../types';
+import type { SubtitleSegment, WaveformRange } from '../../types';
 
-export const ZOOM_LEVELS = [6, 10, 15, 20, 30, 45, 60] as const;
+export const ZOOM_LEVELS = [6, 10, 15, 20, 30, 45, 60, 120, 300, 600] as const;
 export const MIN_SEGMENT_DURATION = 0.2;
+export const MIN_RANGE_DURATION = 0.5;
 export const LANE_GAP = 0.02;
 export const HANDLE_HIT_PX = 7;
 
@@ -130,5 +131,24 @@ export function hitTestWaveformSegment(
       return { segment: seg, mode: 'move' };
     }
   }
+  return null;
+}
+
+export function hitTestWaveformRangeHandle(
+  x: number,
+  width: number,
+  viewStart: number,
+  viewEnd: number,
+  range: WaveformRange | null
+): 'range-start' | 'range-end' | null {
+  if (!range) return null;
+  const span = Math.max(0.1, viewEnd - viewStart);
+  const toX = (t: number) => ((t - viewStart) / span) * width;
+  const startX = toX(range.start);
+  const endX = toX(range.end);
+  const distStart = Math.abs(x - startX);
+  const distEnd = Math.abs(x - endX);
+  if (distStart <= 8 && distStart <= distEnd) return 'range-start';
+  if (distEnd <= 8) return 'range-end';
   return null;
 }

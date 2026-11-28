@@ -15,9 +15,11 @@ export type MessageKey = Leaves<Messages>;
 const dictionaries: Record<Language, Messages> = { en, he };
 
 export function translate(language: Language, key: MessageKey, vars?: Record<string, string | number>): string {
-  const lookup = (dict: unknown) =>
-    key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], dict);
-  let text = (lookup(dictionaries[language]) ?? lookup(en) ?? key) as string;
+  const keyStr: string = key;
+  const lookup = (dict: unknown): unknown =>
+    keyStr.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], dict);
+  const resolved = lookup(dictionaries[language]) ?? lookup(en);
+  let text = typeof resolved === 'string' ? resolved : keyStr;
   if (vars) {
     for (const [name, value] of Object.entries(vars)) text = text.split(`{${name}}`).join(String(value));
   }

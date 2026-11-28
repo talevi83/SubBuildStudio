@@ -11,6 +11,9 @@ import type {
   SegmentPatch,
   Glossary,
   RetranslateOptions,
+  RerunStageName,
+  RerunStageOptions,
+  WaveformRange,
   WebSocketEventPayload,
   IngestMode,
   ParsedSubtitles,
@@ -218,6 +221,12 @@ interface JobState {
   cancelJobById: (jobId: string) => Promise<void>;
   cancelAllActiveJobs: () => Promise<void>;
   retranslateActiveJob: (options: RetranslateOptions) => Promise<void>;
+  waveformRange: WaveformRange | null;
+  setWaveformRange: (range: WaveformRange | null) => void;
+  rerunStageDialog: { stage?: RerunStageName; useRange?: boolean } | null;
+  openRerunStageDialog: (opts?: { stage?: RerunStageName; useRange?: boolean }) => void;
+  closeRerunStageDialog: () => void;
+  rerunStageActiveJob: (options: RerunStageOptions) => Promise<boolean>;
   deleteJob: (jobId: string) => Promise<void>;
   deleteJobs: (jobIds: string[]) => Promise<void>;
   deleteAllJobs: () => Promise<void>;
@@ -480,6 +489,19 @@ export const useJobStore = create<JobState>((set, get) => {
     restoreHistory: (entryId) => runHistoryAction((id) => api.restoreHistory(id, entryId)),
     notice: null,
     clearNotice: () => set({ notice: null }),
+    waveformRange: null,
+    setWaveformRange: (range) => {
+      if (!range) {
+        set({ waveformRange: null });
+        return;
+      }
+      const lo = Math.max(0, Math.min(range.start, range.end));
+      const hi = Math.max(lo, Math.max(range.start, range.end));
+      set({ waveformRange: { start: Math.round(lo * 1000) / 1000, end: Math.round(hi * 1000) / 1000 } });
+    },
+    rerunStageDialog: null,
+    openRerunStageDialog: (opts) => set({ rerunStageDialog: opts ?? {} }),
+    closeRerunStageDialog: () => set({ rerunStageDialog: null }),
     insertDraft: null,
     openInsert: (draft) => {
       const job = get().activeJob;
@@ -695,6 +717,8 @@ export const useJobStore = create<JobState>((set, get) => {
           isLoading: false,
           notice: null,
           insertDraft: null,
+          waveformRange: null,
+          rerunStageDialog: null,
           selectedSegmentIndex: null,
           problemFilter: 'NONE',
           speakerFilter: 'ALL',
@@ -771,6 +795,8 @@ export const useJobStore = create<JobState>((set, get) => {
         probeResult: null,
         batchProbes: [],
         insertDraft: null,
+        waveformRange: null,
+        rerunStageDialog: null,
         syncFile: null,
         syncRawFile: null,
         syncLanguage: null,
@@ -991,6 +1017,26 @@ export const useJobStore = create<JobState>((set, get) => {
         get().connectWebSocket(activeJob.id);
       } catch (e: any) {
         set({ error: e.message });
+      }
+    },
+
+    rerunStageActiveJob: async (options) => {
+      const { activeJob, pipelineConfig } = get();
+      if (!activeJob) return false;
+      try {
+        await flushAllPendingEdits();
+        set({ error: null });
+        const job = await api.rerunStage(activeJob.id, {
+          gemini_api_key_override: pipelineConfig.gemini_api_key_override || undefined,
+          ...options,
+        });
+        patchActiveJob({ ...job, segments: activeJob.segments });
+        set({ rerunStageDialog: null });
+        get().connectWebSocket(activeJob.id);
+        return true;
+      } catch (e: any) {
+        set({ error: e.message });
+        return false;
       }
     },
 

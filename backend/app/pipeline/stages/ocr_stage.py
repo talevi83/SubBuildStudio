@@ -134,7 +134,7 @@ class OnScreenTextStage(PipelineStage):
 
     async def _narrative_text(self, ctx: PipelineContext, client: Any, progress) -> bool:
         """Fill ctx.onscreen_segments. Returns True if an embedded forced track was used."""
-        forced = pick_forced_track(ctx.subtitle_streams)
+        forced = None if getattr(ctx, "force_vision_ocr", False) else pick_forced_track(ctx.subtitle_streams)
         if forced is not None:
             await progress(10.0, f"Reading embedded forced subtitle track #{forced.index}...")
             try:
@@ -307,7 +307,14 @@ class OnScreenTextStage(PipelineStage):
         else:
             frame_budget = settings.onscreen_max_frames
 
-        if getattr(ctx, "skip_end_credits", True):
+        is_sliced = getattr(ctx, "range_start", None) is not None or getattr(ctx, "range_end", None) is not None
+        near_end = (
+            not is_sliced
+            or ctx.range_end is None
+            or not ctx.duration
+            or float(ctx.range_end) >= float(ctx.duration) - 30.0
+        )
+        if getattr(ctx, "skip_end_credits", True) and near_end and not is_sliced:
             from app.pipeline.credits_detect import detect_visual_credit_spans, filter_frames_for_credits
 
             thumbs_file = out_dir / "thumbs.raw"
@@ -326,7 +333,7 @@ class OnScreenTextStage(PipelineStage):
                 frame_interval=settings.onscreen_frame_interval,
             )
 
-        selected = select_frames(frames, speech, frame_budget)
+        selected = select_frames(frames, speech, frame_budget, targeted_slice=is_sliced)
 
         from app.core.user_settings import load_settings
 
@@ -429,7 +436,14 @@ class OnScreenTextStage(PipelineStage):
     # -- burned-in subtitles for foreign speech -------------------------------------
 
     async def _foreign_subtitles(self, ctx: PipelineContext, client: Any, progress, used_forced: bool) -> None:
-        if not ctx.foreign_spans or used_forced:
+        if used_forced:
+            return
+        if not ctx.foreign_spans and getattr(ctx, "scan_burned_subtitles", False):
+            lo = max(0.0, float(ctx.range_start or 0.0))
+            hi = float(ctx.range_end) if ctx.range_end is not None else float(ctx.duration or 0.0)
+            if hi > lo + 0.4:
+                ctx.foreign_spans = [{"start": lo, "end": hi, "language": "foreign", "probability": 1.0, "reason": "manual"}]
+        if not ctx.foreign_spans:
             return
         if client is None:
             ctx.warnings.append(
