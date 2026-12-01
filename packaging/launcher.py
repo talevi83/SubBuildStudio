@@ -638,8 +638,25 @@ class DesktopApi:
 
     def __init__(self) -> None:
         self._window = None
+        self._icon = None  # the tray icon, for system notifications (set by run_window)
         self._fullscreen = False
         _enable_webview_dnd()
+
+    def notify(self, title: str = "", text: str = "") -> bool:
+        """A system notification through the tray icon (a Windows toast, a macOS / Linux desktop
+        notification), e.g. "Subtitles ready" while the window is in the background."""
+        icon = self._icon
+        if icon is None:
+            return False
+        heading = (str(title or "").strip() or APP_NAME)[:64]
+        body = str(text or "").strip()[:256]
+        if not body:
+            return False
+        try:
+            on_main_thread(lambda: icon.notify(body, heading))
+            return True
+        except Exception:
+            return False
 
     def set_fullscreen(self, on: bool) -> bool:
         """The video player went (or left) fullscreen: make the whole window follow."""
@@ -793,6 +810,7 @@ def run_window(server: ServerThread, url: str, home: Path, env_file: Path) -> No
 
     icon = make_tray(url, home, env_file, "Open SubBuild Studio", show_window,
                      lambda: leave(False), lambda: leave(True), with_browser_item=True)
+    api._icon = icon
     # A Linux desktop may have no tray to come back from: minimize to the taskbar instead
     has_tray = True
     if APPDIR:

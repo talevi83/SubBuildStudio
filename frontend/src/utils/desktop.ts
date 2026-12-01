@@ -12,6 +12,8 @@ interface DesktopApi {
   pick_media_file?: () => Promise<string | null>;
   /** Native OS multi-file picker; returns chosen paths, [] if cancelled, or null if unsupported */
   pick_media_files?: () => Promise<string[] | null>;
+  /** System notification through the tray icon; false when the app has none */
+  notify?: (title: string, text: string) => Promise<boolean>;
 }
 
 interface WebView2Bridge {

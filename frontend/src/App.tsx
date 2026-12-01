@@ -22,6 +22,7 @@ import { ExportToolbar } from './components/studio/ExportToolbar';
 import { SettingsScreen } from './components/settings/SettingsScreen';
 import { HelpSection } from './components/settings/HelpSection';
 import { FirstRunApiKeyModal } from './components/settings/ApiKeySection';
+import { useJobFinishedAlerts } from './hooks/useJobFinishedAlerts';
 
 const MAX_ERRORS = 4;
 const NOTICE_MS = 8000;
@@ -128,6 +129,7 @@ export const App: React.FC = () => {
   const theme = useUiStore((s) => s.theme);
   const loadSettings = useSettingsStore((s) => s.load);
   const t = useT();
+  useJobFinishedAlerts();
 
   useEffect(() => {
     applyToDocument(language, theme);

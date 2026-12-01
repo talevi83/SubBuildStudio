@@ -192,6 +192,32 @@ def test_failed_server_start_shows_the_error_and_closes(launcher, monkeypatch, t
     assert not any(c[0] == "load_url" for c in web.window.calls)
 
 
+def test_notify_bridge_shows_a_tray_notification(launcher):
+    icon = FakeIcon()
+    api = launcher.DesktopApi()
+    assert api.notify("Subtitles ready", "Movie.mkv") is False  # no tray icon yet
+    api._icon = icon
+    assert api.notify("Subtitles ready", "Movie.mkv") is True
+    assert ("notify", "Movie.mkv") in icon.calls
+    assert api.notify("Subtitles ready", "   ") is False  # nothing to say
+    assert api.notify("", "x" * 1000) is True
+    assert ("notify", "x" * 256) in icon.calls  # long text is cut
+
+
+def test_window_gives_the_bridge_the_tray_icon(launcher, monkeypatch, tmp_path):
+    web, icon, _menu, _messages, _spawned = _setup(monkeypatch, launcher, tmp_path)
+    created = {}
+    real_api = launcher.DesktopApi
+
+    def capture():
+        created["api"] = real_api()
+        return created["api"]
+
+    monkeypatch.setattr(launcher, "DesktopApi", capture)
+    launcher.run_window(FakeServer(), "http://127.0.0.1:8000", tmp_path, tmp_path / ".env")
+    assert created["api"]._icon is icon
+
+
 def test_fullscreen_bridge_toggles_only_on_change(launcher):
     api = launcher.DesktopApi()
     window = FakeWindow()
