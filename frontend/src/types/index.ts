@@ -537,6 +537,12 @@ export interface GeminiCallSettings {
   flex?: boolean;
 }
 
+export interface TranslationMemoryStats {
+  enabled: boolean;
+  total: number;
+  pairs: { source_lang: string; target_lang: string; count: number }[];
+}
+
 export interface AppSettings {
   translation: GeminiCallSettings;
   glossary: GeminiCallSettings;

@@ -12,7 +12,7 @@ import { useT } from '../../i18n';
 import { GlossaryDialog } from './GlossaryDialog';
 import { EmbedVideoDialog } from './EmbedVideoDialog';
 import { LanguageCopiesDialog } from './LanguageCopiesDialog';
-import { AlertTriangle, ChevronDown, Download, Film, FileText, FolderDown, Languages, LayoutTemplate, Loader2, RotateCw, ScrollText, Users } from 'lucide-react';
+import { AlertTriangle, BookmarkPlus, ChevronDown, Download, Film, FileText, FolderDown, Languages, LayoutTemplate, Loader2, RotateCw, ScrollText, Users } from 'lucide-react';
 
 export const ExportToolbar: React.FC = () => {
   const activeJob = useJobStore((s) => s.activeJob);
@@ -38,6 +38,7 @@ export const ExportToolbar: React.FC = () => {
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [embedOpen, setEmbedOpen] = useState(false);
   const [copiesOpen, setCopiesOpen] = useState(false);
+  const [savingMemory, setSavingMemory] = useState(false);
   const translateIntoLanguages = useJobStore((s) => s.translateIntoLanguages);
   const [moreExportsOpen, setMoreExportsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -94,6 +95,19 @@ export const ExportToolbar: React.FC = () => {
   const showSaveNote = (ok: boolean, text: string) => {
     setSaveNote({ ok, text });
     setTimeout(() => setSaveNote((cur) => (cur?.text === text ? null : cur)), ok ? 6000 : 9000);
+  };
+
+  const saveToMemory = async () => {
+    setSavingMemory(true);
+    try {
+      await flushPendingEdits();
+      const { saved } = await api.saveToTranslationMemory(activeJob.id);
+      showSaveNote(true, t('memory.savedProject', { count: saved }));
+    } catch (e) {
+      showSaveNote(false, e instanceof Error ? e.message : String(e));
+    } finally {
+      setSavingMemory(false);
+    }
   };
 
   const saveNextToVideo = async () => {
@@ -162,6 +176,18 @@ export const ExportToolbar: React.FC = () => {
           <Languages className="w-3.5 h-3.5" />
           {hasTranslation ? t('toolbar.retranslateAll') : t('toolbar.translate')}
         </button>
+        {hasTranslation && (
+          <button
+            onClick={() => void saveToMemory()}
+            disabled={busy || savingMemory}
+            title={t('memory.saveProjectTitle')}
+            data-testid="save-to-memory"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+          >
+            {savingMemory ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookmarkPlus className="w-3.5 h-3.5 text-emerald-400" />}
+            {t('memory.saveProject')}
+          </button>
+        )}
         <button
           onClick={() => setCopiesOpen(true)}
           disabled={busy || !hasSegments || !canTranslate}

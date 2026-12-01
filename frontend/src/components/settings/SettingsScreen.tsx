@@ -13,6 +13,7 @@ import type {
 import { api } from '../../services/api';
 import { StorageSection } from './StorageSection';
 import { NotificationsSection } from './NotificationsSection';
+import { TranslationMemorySection } from './TranslationMemorySection';
 import { openGpuLibsDialog } from '../../utils/gpuLibs';
 import { ApiKeySection } from './ApiKeySection';
 import {
@@ -1506,6 +1507,8 @@ export const SettingsScreen: React.FC = () => {
           )}
         </section>
       </div>}
+
+      {(activeNav === 'all' || activeNav === 'models') && <TranslationMemorySection />}
 
       {(activeNav === 'all' || activeNav === 'system') && <NotificationsSection />}
 

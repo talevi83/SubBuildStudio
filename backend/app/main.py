@@ -25,6 +25,7 @@ from app.core.housekeeping import cleanup_storage, uploads_dir
 from app.core.ws_manager import ws_manager
 from app.core.updater import read_version_file
 from app.api import routes_system, routes_media, routes_jobs, routes_export, routes_settings, routes_glossary, routes_storage, routes_history
+from app.api import routes_translation_memory
 from app.pipeline.orchestrator import recover_interrupted_jobs
 
 from app.core.job_logging import setup_logging
@@ -150,6 +151,7 @@ app.include_router(routes_settings.router)
 app.include_router(routes_glossary.router)
 app.include_router(routes_storage.router)
 app.include_router(routes_history.router)
+app.include_router(routes_translation_memory.router)
 
 
 @app.websocket("/ws/jobs/{job_id}")

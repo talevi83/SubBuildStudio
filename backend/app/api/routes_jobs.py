@@ -18,6 +18,7 @@ from app.core.housekeeping import delete_upload_if_unused, is_in_uploads
 from app.core.user_settings import load_settings
 from app.api.routes_media import reject_network_path, validate_media_path
 from app.core.language_copies import create_language_copies, normalize_languages, translate_copies
+from app.core import translation_memory
 from app.models.db_models import Job, JobStatus, SubtitleSegmentRecord
 from app.models.schemas import (
     AddresseeSchema,
@@ -668,6 +669,18 @@ async def retranslate_job(job_id: str, req: RetranslateRequest, session: Session
     return _job_to_response(job)
 
 
+@router.post("/{job_id}/translation-memory")
+async def approve_into_translation_memory(job_id: str):
+    """Approve a whole project: its translated lines become references for later projects."""
+    try:
+        count = await asyncio.to_thread(translation_memory.remember_project, job_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"saved": count}
+
+
 @router.post("/{job_id}/translate-copies", response_model=List[JobResponse])
 async def translate_into_more_languages(job_id: str, req: TranslateCopiesRequest, session: Session = Depends(get_session)):
     """Translate a finished project into more languages: a new project per language, sharing this
@@ -1276,6 +1289,7 @@ def update_segment(
         # Text can be fixed while a translation runs; times can't (they reorder the lines)
         _require_not_running(job, "change times")
     recording = _history_begin(session, job)
+    translation_before = seg.translated_text
 
     _apply_segment_patch(seg, patch)
     session.add(seg)
@@ -1297,6 +1311,8 @@ def update_segment(
         coalesce_key=None if timing_only else f"text:{seg.id}:{','.join(fields)}",
     )
     session.refresh(seg)
+    if patch.translated_text is not None and seg.translated_text != translation_before:
+        translation_memory.remember_edit(job, seg.original_text, seg.translated_text)  # a human-approved line
     return _segment_to_schema(seg)
 
 
@@ -1326,6 +1342,7 @@ def update_segments_bulk(
     if times_changed:
         _require_not_running(job, "change times")
     recording = _history_begin(session, job)
+    translations_before = {p.id: rows[p.id].translated_text for p in patches}
     for p in patches:
         _apply_segment_patch(rows[p.id], p)
         session.add(rows[p.id])
@@ -1335,6 +1352,14 @@ def update_segments_bulk(
         _renumber(session, job_id)
     session.commit()
     _history_record(session, job, recording, "bulk_edit", {"count": len(patches)})
+    changed = [rows[p.id] for p in patches
+               if p.translated_text is not None and rows[p.id].translated_text != translations_before[p.id]]
+    if changed and job.enable_translation and translation_memory.is_enabled():
+        try:
+            translation_memory.remember_pairs(job.effective_source_language, job.target_language,
+                                              [(r.original_text, r.translated_text) for r in changed], job.id)
+        except Exception as exc:  # the edits are saved; the memory is a bonus
+            logger.warning(f"Could not add edits to the translation memory: {exc}")
     return [_segment_to_schema(session.get(SubtitleSegmentRecord, i)) for i in ids]
 
 

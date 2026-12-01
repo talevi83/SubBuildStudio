@@ -9,6 +9,15 @@ import re
 from typing import Any, Dict, Optional, Sequence
 
 
+def _original_text(item: Any) -> str:
+    """Just the line itself (no speaker / listener notes), for translation-memory matching."""
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict):
+        return str(item.get("original_text") or item.get("text") or "")
+    return str(getattr(item, "original_text", None) or getattr(item, "text", None) or "")
+
+
 def _extract_text(item: Any) -> str:
     if isinstance(item, str):
         return item
@@ -123,4 +132,13 @@ def prune_glossary_for_batch(
     pruned: Dict[str, Any] = dict(glossary)
     pruned["characters"] = pruned_chars
     pruned["terms"] = pruned_terms
+    if glossary.get("memory"):
+        # Translation-memory references: only the lines this batch actually has
+        from app.core.translation_memory import normalize
+
+        batch_lines = {normalize(_original_text(x)) for x in (batch_texts or ())}
+        pruned["memory"] = [
+            dict(m) for m in glossary["memory"]
+            if isinstance(m, dict) and normalize(str(m.get("source") or "")) in batch_lines
+        ]
     return pruned

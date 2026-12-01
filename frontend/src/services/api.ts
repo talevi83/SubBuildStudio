@@ -179,6 +179,24 @@ export const api = {
     return request(`${API_BASE}/jobs/${jobId}/cancel`, { method: 'POST' }, 'Failed to cancel job');
   },
 
+  translationMemoryStats(): Promise<import('../types').TranslationMemoryStats> {
+    return request(`${API_BASE}/translation-memory`, undefined, 'Could not read the translation memory');
+  },
+
+  setTranslationMemoryEnabled(enabled: boolean): Promise<import('../types').TranslationMemoryStats> {
+    return request(`${API_BASE}/translation-memory/settings`, json('PUT', { enabled }), 'Could not save the setting');
+  },
+
+  clearTranslationMemory(targetLanguage?: string): Promise<import('../types').TranslationMemoryStats> {
+    const query = targetLanguage ? `?${new URLSearchParams({ target_language: targetLanguage })}` : '';
+    return request(`${API_BASE}/translation-memory${query}`, { method: 'DELETE' }, 'Could not clear the translation memory');
+  },
+
+  /** Approve a whole project: its translated lines become references for later projects */
+  saveToTranslationMemory(jobId: string): Promise<{ saved: number }> {
+    return request(`${API_BASE}/jobs/${jobId}/translation-memory`, { method: 'POST' }, 'Could not save to the translation memory');
+  },
+
   /** A new project per language, sharing this one's transcription; translated one after another */
   translateCopies(jobId: string, targetLanguages: string[]): Promise<Job[]> {
     return request(
