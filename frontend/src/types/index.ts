@@ -216,8 +216,11 @@ export interface WebSocketEventPayload {
     | 'BATCH_TRANSLATED'
     | 'JOB_COMPLETED'
     | 'JOB_FAILED'
-    | 'JOB_CANCELLED';
+    | 'JOB_CANCELLED'
+    /** The extra target languages of a finished project became new projects (their ids) */
+    | 'LANGUAGE_COPIES_CREATED';
   job_id: string;
+  job_ids?: string[];
   stage?: string;
   progress_percent: number;
   stage_progress_percent?: number | null;
@@ -375,6 +378,8 @@ export interface JobConfig {
   auto_save_srt?: boolean;
   enable_translation: boolean;
   target_language: string;
+  /** More target languages: when the run ends, a translated copy of the project per language */
+  extra_target_languages?: string[];
   gemini_api_key_override?: string;
   context_notes?: string;
   /** Series glossary shared between episodes (saved by name) */

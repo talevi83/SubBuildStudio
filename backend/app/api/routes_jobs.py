@@ -17,6 +17,7 @@ from app.core.glossary_profiles import clean_name, save_profile
 from app.core.housekeeping import delete_upload_if_unused, is_in_uploads
 from app.core.user_settings import load_settings
 from app.api.routes_media import reject_network_path, validate_media_path
+from app.core.language_copies import create_language_copies, normalize_languages, translate_copies
 from app.models.db_models import Job, JobStatus, SubtitleSegmentRecord
 from app.models.schemas import (
     AddresseeSchema,
@@ -27,6 +28,7 @@ from app.models.schemas import (
     GlossaryUpdate,
     JobCreate,
     JobResponse,
+    TranslateCopiesRequest,
     JobSettingsUpdate,
     DetectSpeakersRequest,
     DetectSpeakersResponse,
@@ -357,6 +359,10 @@ async def create_job(req: JobCreate, session: Session = Depends(get_session)):
 
     if (req.onscreen_position or "").strip() and req.onscreen_position.strip() not in _VALID_ONSCREEN_POSITIONS:
         raise HTTPException(status_code=400, detail=f"Unknown onscreen_position: {req.onscreen_position}")
+    try:
+        extra_languages = normalize_languages(req.extra_target_languages, exclude=req.target_language)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
     job_id = f"job_{uuid.uuid4().hex[:10]}"
     resolved = path.resolve()
@@ -430,6 +436,8 @@ async def create_job(req: JobCreate, session: Session = Depends(get_session)):
             "language": req.sync_language,
             "use_gemini": req.sync_use_gemini,
         }, ensure_ascii=False)
+    elif new_job.enable_translation and extra_languages:
+        new_job.extra_languages_json = json.dumps(extra_languages, ensure_ascii=False)
 
     session.add(new_job)
     session.commit()
@@ -658,6 +666,33 @@ async def retranslate_job(job_id: str, req: RetranslateRequest, session: Session
     )
     spawn_background(orchestrator.run())
     return _job_to_response(job)
+
+
+@router.post("/{job_id}/translate-copies", response_model=List[JobResponse])
+async def translate_into_more_languages(job_id: str, req: TranslateCopiesRequest, session: Session = Depends(get_session)):
+    """Translate a finished project into more languages: a new project per language, sharing this
+    one's transcription and timing, translated one after another in the background."""
+    thinking = _valid_thinking(req.thinking)
+    if req.gemini_model:
+        _validate_gemini_model(req.gemini_model)
+    job = _get_job_or_404(session, job_id)
+    try:
+        languages = normalize_languages(req.target_languages, exclude=job.target_language if job.enable_translation else None)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not languages:
+        raise HTTPException(status_code=400, detail="Pick at least one language other than this project's")
+    try:
+        ids = await asyncio.to_thread(create_language_copies, job_id, languages)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    spawn_background(translate_copies(ids, model=req.gemini_model, thinking=thinking))
+    session.expire_all()
+    return [_job_to_response(session.get(Job, i)) for i in ids]
 
 
 _RERUN_INITIAL_STATUS = {

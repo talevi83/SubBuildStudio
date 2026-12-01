@@ -121,6 +121,8 @@ class Job(SQLModel, table=True):
     context_notes: Optional[str] = None
     glossary_profile: Optional[str] = None  # Series glossary profile this job shares with other episodes
     glossary_json: Optional[str] = None  # Character/terminology glossary produced before translating
+    # Extra target languages asked for at creation: translated copies are made when this run ends
+    extra_languages_json: Optional[str] = None
     usage_json: Optional[str] = None  # Gemini tokens and cost per stage (accumulates across runs)
     # "transcribe" (subtitles made from the audio) or "sync" (the user's own subtitle file re-timed)
     job_kind: str = Field(default="transcribe")

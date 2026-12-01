@@ -68,3 +68,44 @@ def test_full_pipeline_with_fake_whisper(tmp_path, monkeypatch):
         # Export uses the detected language in the filename
         cd = client.get(f"/api/jobs/{job['id']}/export/srt").headers["content-disposition"]
         assert ".en.srt" in cd
+
+
+def test_full_run_with_extra_languages_makes_translated_copies(tmp_path, monkeypatch):
+    """Transcribed once; each extra language becomes its own translated project."""
+    from app.pipeline.stages.translate_stage import TranslateStage
+    from tests.api.test_language_copies import LanguageTranslator
+    from tests.fixtures.builders import wait_for_job
+
+    clip = tmp_path / f"clip_{uuid.uuid4().hex[:6]}.mkv"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+         "-f", "lavfi", "-i", "color=c=black:s=64x64:d=4", "-shortest", str(clip)],
+        check=True,
+    )
+    transcriptions = []
+
+    class CountingWhisper(FakeWhisper):
+        async def transcribe(self, *args, **kwargs):
+            transcriptions.append(1)
+            return await super().transcribe(*args, **kwargs)
+
+    monkeypatch.setattr(orch, "TranscribeStage", lambda: TranscribeStage(CountingWhisper()))
+    LanguageTranslator.events = []
+    monkeypatch.setattr(TranslateStage, "_make_translator", lambda self, ctx: LanguageTranslator())
+
+    with TestClient(app) as client:
+        job = client.post("/api/jobs", json={
+            "video_path": str(clip), "enable_translation": True, "target_language": "Hebrew",
+            "extra_target_languages": ["Arabic", "Russian"],
+        }).json()
+        done = wait_for_job(client, job["id"], timeout=30)
+        assert done["status"] == "COMPLETED"
+        copies = [j for j in client.get("/api/jobs").json()
+                  if j["video_path"] == done["video_path"] and j["id"] != job["id"]]
+        assert sorted(c["target_language"] for c in copies) == ["Arabic", "Russian"]
+        finished = [wait_for_job(client, c["id"], timeout=30) for c in copies]
+        for copy in finished:
+            assert copy["status"] == "COMPLETED"
+            assert [s["original_text"] for s in copy["segments"]] == [s["original_text"] for s in done["segments"]]
+            assert all(s["translated_text"].startswith(copy["target_language"]) for s in copy["segments"])
+        assert len(transcriptions) == 1  # the audio was transcribed once

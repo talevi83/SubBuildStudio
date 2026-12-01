@@ -1160,4 +1160,14 @@ export const en = {
     manyFailedBody: '{failed} of them failed - open the studio for details.',
     testBody: 'This is how you will know a project is done.',
   },
+  languageCopies: {
+    alsoTranslateTo: 'Also translate to',
+    alsoTranslateHint: 'Transcription happens once; each extra language becomes its own project, translated right after this one.',
+    button: 'More languages',
+    buttonTitle: 'Translate this project into more languages (a new project per language)',
+    title: 'Translate into more languages',
+    help: 'Each language becomes a new project with the same lines and timing as "{file}", translated one after another. Nothing here changes.',
+    start: 'Translate ({count})',
+    cancel: 'Cancel',
+  },
 };

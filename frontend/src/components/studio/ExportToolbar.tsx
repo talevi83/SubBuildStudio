@@ -11,6 +11,7 @@ import { TARGET_LANGUAGES } from '../ingest/languages';
 import { useT } from '../../i18n';
 import { GlossaryDialog } from './GlossaryDialog';
 import { EmbedVideoDialog } from './EmbedVideoDialog';
+import { LanguageCopiesDialog } from './LanguageCopiesDialog';
 import { AlertTriangle, ChevronDown, Download, Film, FileText, FolderDown, Languages, LayoutTemplate, Loader2, RotateCw, ScrollText, Users } from 'lucide-react';
 
 export const ExportToolbar: React.FC = () => {
@@ -36,6 +37,8 @@ export const ExportToolbar: React.FC = () => {
   const [targetLanguage, setTargetLanguage] = useState<string | null>(null);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [embedOpen, setEmbedOpen] = useState(false);
+  const [copiesOpen, setCopiesOpen] = useState(false);
+  const translateIntoLanguages = useJobStore((s) => s.translateIntoLanguages);
   const [moreExportsOpen, setMoreExportsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveNote, setSaveNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -160,6 +163,16 @@ export const ExportToolbar: React.FC = () => {
           {hasTranslation ? t('toolbar.retranslateAll') : t('toolbar.translate')}
         </button>
         <button
+          onClick={() => setCopiesOpen(true)}
+          disabled={busy || !hasSegments || !canTranslate}
+          title={canTranslate ? t('languageCopies.buttonTitle') : t('toolbar.needsKey')}
+          data-testid="open-language-copies"
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+        >
+          <Languages className="w-3.5 h-3.5 text-indigo-400" />
+          {t('languageCopies.button')}
+        </button>
+        <button
           onClick={() => setGlossaryOpen(true)}
           disabled={busy || !hasSegments}
           title={t('glossary.openTitle')}
@@ -220,6 +233,15 @@ export const ExportToolbar: React.FC = () => {
             setGlossaryOpen(false);
             if (thenTranslate) retranslate({ only_failed: false, target_language: target });
           }}
+        />
+      )}
+
+      {copiesOpen && (
+        <LanguageCopiesDialog
+          fileName={activeJob.file_name}
+          targetLanguage={activeJob.enable_translation ? activeJob.target_language : null}
+          onCancel={() => setCopiesOpen(false)}
+          onSubmit={translateIntoLanguages}
         />
       )}
 

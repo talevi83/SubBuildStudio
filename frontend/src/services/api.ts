@@ -179,6 +179,15 @@ export const api = {
     return request(`${API_BASE}/jobs/${jobId}/cancel`, { method: 'POST' }, 'Failed to cancel job');
   },
 
+  /** A new project per language, sharing this one's transcription; translated one after another */
+  translateCopies(jobId: string, targetLanguages: string[]): Promise<Job[]> {
+    return request(
+      `${API_BASE}/jobs/${jobId}/translate-copies`,
+      json('POST', { target_languages: targetLanguages }),
+      'Could not start the translations'
+    );
+  },
+
   retranslate(jobId: string, options: RetranslateOptions): Promise<Job> {
     return request(`${API_BASE}/jobs/${jobId}/translate`, json('POST', options), 'Failed to start translation');
   },

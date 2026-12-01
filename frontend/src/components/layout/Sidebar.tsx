@@ -11,6 +11,7 @@ import {
 } from '../settings/labels';
 import { useT, formatUsd } from '../../i18n';
 import { isActiveStatus } from '../../types';
+import { languageCode } from '../ingest/languages';
 import { Film, PlusCircle, Cpu, Trash2, CheckCircle2, AlertCircle, Loader2, Settings, HelpCircle, X, Clock, Ban } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
@@ -350,6 +351,15 @@ export const Sidebar: React.FC = () => {
                   <span className="text-xs font-medium text-zinc-200 truncate flex-1" dir="auto">
                     {job.file_name}
                   </span>
+                  {job.enable_translation && languageCode(job.target_language) && (
+                    <span
+                      className="flex-shrink-0 px-1 rounded bg-sunken border border-line text-[9px] font-mono font-semibold text-zinc-400 uppercase"
+                      title={job.target_language}
+                      data-testid={`sidebar-lang-${job.id}`}
+                    >
+                      {languageCode(job.target_language)}
+                    </span>
+                  )}
                   {isProcessing && (
                     <button
                       type="button"
