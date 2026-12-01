@@ -243,6 +243,12 @@ class PipelineOrchestrator:
         self._existing_segments: List[Dict[str, Any]] = []
         self.cancel_event = asyncio.Event()
         self.cancel_flag = threading.Event()
+        # The loop the pipeline runs on: cancel_event (an asyncio.Event) may only be set there.
+        # Cancel / delete requests arrive on worker threads (sync endpoints).
+        try:
+            self._loop: Optional[asyncio.AbstractEventLoop] = asyncio.get_running_loop()
+        except RuntimeError:
+            self._loop = None
         self._gpu_held = False
         self._pipeline_held = False
         self._segments_saved = False
@@ -268,8 +274,24 @@ class PipelineOrchestrator:
         if pipeline is None:
             return False
         pipeline.cancel_flag.set()
-        pipeline.cancel_event.set()
+        pipeline._signal_cancel_event()
         return True
+
+    def _signal_cancel_event(self) -> None:
+        """Set cancel_event from any thread. asyncio.Event is not thread-safe: set from a worker
+        thread, its waiters are woken late (when something else wakes the loop) or never."""
+        loop = self._loop
+        try:
+            current = asyncio.get_running_loop()
+        except RuntimeError:
+            current = None
+        if loop is not None and loop is not current and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(self.cancel_event.set)
+                return
+            except RuntimeError:  # the loop closed in between: nobody is waiting any more
+                return
+        self.cancel_event.set()
 
     @classmethod
     def is_running(cls, job_id: str) -> bool:
@@ -906,6 +928,7 @@ class PipelineOrchestrator:
 
     async def run(self) -> None:
         """Run the pipeline lifecycle for the job (its log lines also go to the job's own log)."""
+        self._loop = asyncio.get_running_loop()
         with job_context(self.job_id):
             await self._run()
 
