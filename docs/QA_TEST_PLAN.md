@@ -37,7 +37,7 @@ Running full Whisper transcription and AI translation through a browser UI for e
 
 ## 3. Suite Breakdown & Directory Layout
 
-### 3.1 Python Backend Test Suite (`backend/tests/`) — 851 Tests
+### 3.1 Python Backend Test Suite (`backend/tests/`) — 904 Tests
 Configured in [`backend/pytest.ini`](../backend/pytest.ini) with `pythonpath = .` and automated directory-based tagging in [`backend/tests/conftest.py`](../backend/tests/conftest.py).
 
 | Layer / Marker | Directory | Files | Collected Tests | Scope & Isolation |
@@ -51,7 +51,7 @@ Configured in [`backend/pytest.ini`](../backend/pytest.ini) with `pythonpath = .
 Additional cross-cutting Pytest markers:
 - `@pytest.mark.smoke` (**54 tests**): Critical-path sanity checks across auth, core API, pipeline E2E, RTL, and SRT/VTT formatting.
 - `@pytest.mark.ffmpeg`: Tests invoking real `ffmpeg`/`ffprobe` binaries.
-- `@pytest.mark.regression` (**851 tests**): Full regression coverage.
+- `@pytest.mark.regression` (**904 tests**): Full regression coverage.
 
 ### 3.2 Frontend Test & Static Analysis Suite (`frontend/`) — 85 Tests (16 Spec Files)
 - **Static Checks:** `oxlint` (`npm run lint`) and TypeScript compiler (`tsc -b`).
@@ -114,7 +114,7 @@ All automated test suites strictly protect real user data (`backend/storage/subb
 ```powershell
 cd "backend"
 
-# Full regression suite (851 tests)
+# Full regression suite (904 tests)
 .\.venv\Scripts\python.exe -m pytest -q
 
 # Fast targeted layers
@@ -192,8 +192,8 @@ SubBuild Studio runs automated verification across both cloud CI (**GitHub Actio
 flowchart LR
     GH["GitHub Push / PR (main)"] -->|Webhook| J["Jenkins Pipeline (Jenkinsfile)"]
     J --> S1["1. Preflight Check<br/>Java 21, Maven, Python3, Node 22, FFmpeg, Chromium"]
-    S1 --> S2["2. Backend Pytest (851)<br/>.venv + CUDA-free reqs + JUnit XML"]
-    S2 --> S3["3. Frontend Build (87 Vitest)<br/>oxlint + tsc + vite build -> frontend/dist"]
+    S1 --> S2["2. Backend Pytest (904)<br/>.venv + CUDA-free reqs + JUnit XML"]
+    S2 --> S3["3. Frontend Build (122 Vitest)<br/>oxlint + tsc + vite build -> frontend/dist"]
     S3 --> S4["4. Java QA (53 Regression / 9 Smoke)<br/>ARM64 Chromium Headless + RestAssured"]
     S4 --> R["Unified JUnit Results + ExtentReports HTML & Screenshots"]
 ```
