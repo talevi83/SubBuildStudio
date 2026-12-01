@@ -229,6 +229,10 @@ interface JobState {
   cancelJobById: (jobId: string) => Promise<void>;
   cancelAllActiveJobs: () => Promise<void>;
   retranslateActiveJob: (options: RetranslateOptions) => Promise<void>;
+  /** Open a .subbuild project file as a new project (and show it) */
+  importProject: (file: File) => Promise<Job | null>;
+  /** Link the open project to its video on this computer; true when it worked */
+  relinkActiveVideo: (videoPath: string) => Promise<boolean>;
   /** Translated copies of the open project, one per language; true when they started */
   translateIntoLanguages: (languages: string[]) => Promise<boolean>;
   waveformRange: WaveformRange | null;
@@ -1033,6 +1037,36 @@ export const useJobStore = create<JobState>((set, get) => {
         get().connectWebSocket(activeJob.id);
       } catch (e: any) {
         set({ error: e.message });
+      }
+    },
+
+    importProject: async (file) => {
+      try {
+        set({ error: null, isLoading: true });
+        const job = await api.importProject(file);
+        set((state) => ({
+          jobs: [job, ...state.jobs.filter((j) => j.id !== job.id)],
+          isLoading: false,
+        }));
+        await get().selectJob(job.id);
+        return job;
+      } catch (e: any) {
+        set({ error: e.message, isLoading: false });
+        return null;
+      }
+    },
+
+    relinkActiveVideo: async (videoPath) => {
+      const { activeJob } = get();
+      if (!activeJob) return false;
+      try {
+        set({ error: null });
+        const job = await api.relinkVideo(activeJob.id, videoPath);
+        patchActiveJob({ video_path: job.video_path, video_available: job.video_available, file_size: job.file_size, is_upload: job.is_upload });
+        return true;
+      } catch (e: any) {
+        set({ error: e.message });
+        return false;
       }
     },
 

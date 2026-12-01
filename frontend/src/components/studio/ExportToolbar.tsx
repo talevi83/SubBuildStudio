@@ -461,6 +461,20 @@ export const ExportToolbar: React.FC = () => {
               </button>
               <button
                 type="button"
+                data-testid="export-project"
+                onClick={() => {
+                  setMoreExportsOpen(false);
+                  void downloadFile(api.getProjectExportUrl(activeJob.id));
+                }}
+                disabled={busy}
+                title={t('project.exportTitle')}
+                className="w-full text-start px-2.5 py-1.5 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 cursor-pointer flex items-center gap-2 disabled:opacity-40"
+              >
+                <FolderDown className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="truncate">{t('project.export')}</span>
+              </button>
+              <button
+                type="button"
                 data-testid="export-fcpxml"
                 onClick={() => {
                   setMoreExportsOpen(false);

@@ -12,13 +12,14 @@ import {
 import { useT, formatUsd } from '../../i18n';
 import { isActiveStatus } from '../../types';
 import { languageCode } from '../ingest/languages';
-import { Film, PlusCircle, Cpu, Trash2, CheckCircle2, AlertCircle, Loader2, Settings, HelpCircle, X, Clock, Ban } from 'lucide-react';
+import { Film, PlusCircle, Cpu, Trash2, CheckCircle2, AlertCircle, Loader2, Settings, HelpCircle, X, Clock, Ban, FolderInput } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
   const jobs = useJobStore((s) => s.jobs);
   const activeJob = useJobStore((s) => s.activeJob);
   const systemInfo = useJobStore((s) => s.systemInfo);
   const fetchJobs = useJobStore((s) => s.fetchJobs);
+  const importProject = useJobStore((s) => s.importProject);
   const fetchSystemInfo = useJobStore((s) => s.fetchSystemInfo);
   const selectJob = useJobStore((s) => s.selectJob);
   const clearActiveJob = useJobStore((s) => s.clearActiveJob);
@@ -212,6 +213,26 @@ export const Sidebar: React.FC = () => {
           <PlusCircle className="w-4 h-4" />
           <span>{t('sidebar.newProject')}</span>
         </button>
+        <label
+          className="mt-1.5 w-full flex items-center justify-center gap-1.5 py-1.5 px-4 rounded-lg text-[11px] text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 cursor-pointer transition-colors"
+          title={t('project.importTitle')}
+        >
+          <FolderInput className="w-3.5 h-3.5" />
+          <span>{t('project.import')}</span>
+          <input
+            type="file"
+            accept=".subbuild"
+            className="hidden"
+            data-testid="import-project"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file) return;
+              setView('studio');
+              void importProject(file);
+            }}
+          />
+        </label>
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1.5">

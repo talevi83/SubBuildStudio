@@ -1222,4 +1222,14 @@ export const en = {
     noTranslation: 'transcription only',
     savesNextToVideo: 'saved next to the video',
   },
+  project: {
+    export: 'Project file (.subbuild)',
+    exportTitle: 'The whole project in one file - subtitles, edit history, glossary, settings (not the video) - to move it to another computer or send it for review',
+    import: 'Open project file',
+    importTitle: 'Open a .subbuild project file saved on another computer or sent to you',
+    videoMissing: 'The video is not on this computer:',
+    linkVideo: 'Link video',
+    videoPathPlaceholder: 'Full path of the video on this computer',
+    link: 'Link',
+  },
 };

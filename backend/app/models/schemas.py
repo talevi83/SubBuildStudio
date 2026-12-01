@@ -381,6 +381,8 @@ class JobResponse(BaseModel):
     file_name: str
     file_size: Optional[int] = None
     is_upload: bool = False
+    # Whether the video is on disk (single-project responses only; None in the project list)
+    video_available: Optional[bool] = None
     status: JobStatus
     current_stage: Optional[str] = None
     progress_percent: float = 0.0

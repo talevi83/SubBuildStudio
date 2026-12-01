@@ -225,9 +225,16 @@ def _job_to_response(
         if segment_count == 0:
             segment_count = len(PipelineOrchestrator.get_live_segments(job.id))
 
+    video_available: Optional[bool] = None
+    if include_segments:
+        try:
+            video_available = bool(job.video_path) and Path(job.video_path).is_file()
+        except OSError:
+            video_available = False
     return JobResponse(
         id=job.id,
         video_path=job.video_path,
+        video_available=video_available,
         file_name=job.file_name,
         file_size=job.file_size,
         is_upload=job.is_upload,

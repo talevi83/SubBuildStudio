@@ -19,6 +19,7 @@ import { LivePipelineBar } from './components/monitor/LivePipelineBar';
 import { VideoSyncPlayer } from './components/studio/VideoSyncPlayer';
 import { SubtitleTable } from './components/studio/SubtitleTable';
 import { ExportToolbar } from './components/studio/ExportToolbar';
+import { MissingVideoBanner } from './components/studio/MissingVideoBanner';
 import { SettingsScreen } from './components/settings/SettingsScreen';
 import { HelpSection } from './components/settings/HelpSection';
 import { FirstRunApiKeyModal } from './components/settings/ApiKeySection';
@@ -198,9 +199,11 @@ export const App: React.FC = () => {
         ) : activeJob ? (
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
             <LivePipelineBar />
+            <MissingVideoBanner />
             <div className="flex-1 p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0 overflow-hidden">
               <div className="lg:col-span-5 h-full min-h-0">
-                <VideoSyncPlayer key={activeJob.id} />
+                {/* A relinked video is a new source: the player starts over */}
+                <VideoSyncPlayer key={`${activeJob.id}:${activeJob.video_path}`} />
               </div>
               <div className="lg:col-span-7 h-full min-h-0">
                 <SubtitleTable />

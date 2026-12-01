@@ -154,6 +154,8 @@ export interface Job {
   file_name: string;
   file_size?: number;
   is_upload?: boolean;
+  /** Whether the video is on this computer (single-project responses only) */
+  video_available?: boolean | null;
   status: JobStatus;
   current_stage?: string | null;
   progress_percent: number;

@@ -1222,4 +1222,14 @@ export const he: Messages = {
     noTranslation: 'תמלול בלבד',
     savesNextToVideo: 'נשמר ליד הסרטון',
   },
+  project: {
+    export: 'קובץ פרויקט (.subbuild)',
+    exportTitle: 'הפרויקט כולו בקובץ אחד - כתוביות, היסטוריית עריכה, גלוסרי והגדרות (בלי הסרטון) - כדי להעביר למחשב אחר או לשלוח לבדיקה',
+    import: 'פתיחת קובץ פרויקט',
+    importTitle: 'פתיחת קובץ פרויקט .subbuild שנשמר במחשב אחר או שנשלח אליכם',
+    videoMissing: 'הסרטון לא נמצא במחשב הזה:',
+    linkVideo: 'קישור לסרטון',
+    videoPathPlaceholder: 'נתיב מלא לסרטון במחשב הזה',
+    link: 'קישור',
+  },
 };

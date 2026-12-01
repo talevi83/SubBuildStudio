@@ -179,6 +179,23 @@ export const api = {
     return request(`${API_BASE}/jobs/${jobId}/cancel`, { method: 'POST' }, 'Failed to cancel job');
   },
 
+  getProjectExportUrl(jobId: string): string {
+    return `${API_BASE}/jobs/${jobId}/export/project`;
+  },
+
+  /** Open a .subbuild file as a new project */
+  importProject(file: File, videoPath?: string): Promise<Job> {
+    const form = new FormData();
+    form.append('file', file);
+    if (videoPath) form.append('video_path', videoPath);
+    return request(`${API_BASE}/projects/import`, { method: 'POST', body: form }, 'Could not open the project file');
+  },
+
+  /** Link a project to its video on this computer */
+  relinkVideo(jobId: string, videoPath: string): Promise<Job> {
+    return request(`${API_BASE}/jobs/${jobId}/relink`, json('POST', { video_path: videoPath }), 'Could not link the video');
+  },
+
   listWatchFolders(): Promise<import('../types').WatchFolder[]> {
     return request(`${API_BASE}/watch-folders`, undefined, 'Could not load the watch folders');
   },
