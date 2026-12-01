@@ -27,7 +27,10 @@ _gemini_models_cache_at = 0.0
 def _fetch_gemini_models() -> List[str]:
     from google import genai
 
-    client = genai.Client(api_key=settings.gemini_api_key)
+    from app.core.provider_keys import resolve_secret_key
+
+    resolved = resolve_secret_key("google", allow_local_ollama_fallback=False)
+    client = genai.Client(api_key=resolved.api_key if resolved else settings.gemini_api_key)
     names = []
     for m in client.models.list():
         name = (getattr(m, "name", "") or "").replace("models/", "")
@@ -41,8 +44,10 @@ def _fetch_gemini_models() -> List[str]:
 async def _gemini_models() -> List[str]:
     """Live model list from the API (cached for an hour), falling back to the configured list."""
     global _gemini_models_cache, _gemini_models_cache_at
+    from app.core.provider_keys import is_provider_configured
+
     configured = list(dict.fromkeys([settings.gemini_model, *settings.gemini_models]))
-    if not settings.is_gemini_configured:
+    if not is_provider_configured("google"):
         return configured
     if _gemini_models_cache is None or time.time() - _gemini_models_cache_at > 3600:
         try:

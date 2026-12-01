@@ -139,19 +139,34 @@ def test_security_media_extension_api_key_and_ollama_validation(client: TestClie
         session.commit()
     assert client.get(f"/api/media/stream/{bad_job_id}").status_code == 400
 
-    # API key persistence strips newline/control characters so .env cannot be injected
+    # The legacy key API saves into the key vault (never the plain-text .env), with newline /
+    # control characters stripped, so nothing can be injected into a config file either way
+    from app.core.provider_keys import LEGACY_GOOGLE_KEY_ID, resolve_secret_key
+
     env_target = tmp_path / "written.env"
+    env_target.write_text("PORT=8000\n", encoding="utf-8")
     orig_key = settings.gemini_api_key
     monkeypatch.setattr(cfg, "env_file_path", lambda: env_target)
     try:
         res_key = client.put("/api/settings/api-key", json={"api_key": "AIzaGoodKey\r\nHOST=0.0.0.0\n"})
         assert res_key.status_code == 200
-        written = env_target.read_text(encoding="utf-8")
-        assert written.strip() == "GEMINI_API_KEY=AIzaGoodKeyHOST=0.0.0.0"
-        assert "\nHOST=0.0.0.0" not in written
+        assert env_target.read_text(encoding="utf-8") == "PORT=8000\n"
+        resolved = resolve_secret_key("google", key_id=LEGACY_GOOGLE_KEY_ID)
+        assert resolved is not None and resolved.api_key == "AIzaGoodKeyHOST=0.0.0.0"
     finally:
+        client.put("/api/settings/api-key", json={"api_key": ""})
         settings.gemini_api_key = orig_key
 
     # Ollama setup rejects invalid/URL model specs
     assert client.post("/api/settings/ollama/setup", json={"model": "http://evil.example/model"}).status_code == 400
     assert client.post("/api/settings/ollama/setup", json={"model": "qwen2.5:7b; rm -rf /"}).status_code == 400
+
+
+def test_session_cookie_name_is_per_port():
+    """Two copies on one machine (different ports) must not sign each other out."""
+    from app.core.auth import cookie_name_for_port
+    from app.core.config import settings
+
+    assert COOKIE_NAME == cookie_name_for_port(settings.port)
+    assert cookie_name_for_port(8000) != cookie_name_for_port(8010)
+    assert cookie_name_for_port(8000).startswith("subbuild_session_")

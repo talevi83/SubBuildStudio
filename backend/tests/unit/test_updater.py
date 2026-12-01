@@ -664,7 +664,7 @@ def test_apply_update_without_git_skips_tag_not_on_main_and_unsigned_tag(tmp_pat
     with (
         patch.object(updater, "check_for_updates", return_value=release_status),
         patch.object(updater, "_verify_github_tag_on_main", return_value=(True, "origin/main")),
-        patch.object(updater, "verify_release_tag", return_value=(False, "bad sig")),
+        patch.object(updater, "verify_github_release_tag_commit", return_value=(False, "bad sig", None)),
     ):
         res_sig = updater.apply_update(root, auto_mode=True, rebuild_frontend=False)
     assert res_sig["updated"] is False

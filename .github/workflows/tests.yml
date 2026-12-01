@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:   # כפתור "Run workflow" ידני בלשונית Actions
 
+# Tests only read the code; pull requests (Dependabot's included) never get a write token.
+permissions:
+  contents: read
+
 jobs:
   backend:
     runs-on: ubuntu-latest

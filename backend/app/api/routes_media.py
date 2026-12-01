@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse, FileResponse
 from sqlmodel import Session
 
 from app.core.database import get_session
-from app.core.housekeeping import uploads_dir
+from app.core.housekeeping import reserve_upload, uploads_dir
 from app.models.db_models import Job
 from app.models.schemas import ParsedSubtitlesResponse, ProbeResponse, ProbePathRequest
 from app.pipeline.stages.probe_stage import probe_media_file
@@ -163,6 +163,7 @@ def _keep_one_copy(upload_dest: Path, name: str, sha256: str) -> Path:
         existing = _find_existing_upload(name, size, sha256, exclude=upload_dest)
         if existing is not None:
             upload_dest.unlink(missing_ok=True)
+            reserve_upload(existing)  # see housekeeping.UPLOAD_RESERVATION_SECONDS
             return existing
         _remember_sha256(upload_dest, sha256)
         return upload_dest
@@ -216,6 +217,7 @@ async def find_existing_upload(
     existing = await asyncio.to_thread(_find_existing_upload, _sanitize_filename(name), size, sha256)
     if existing is None:
         return None
+    reserve_upload(existing)  # no job references it until the browser creates the project
     try:
         return await _probe_upload(existing)
     except Exception:

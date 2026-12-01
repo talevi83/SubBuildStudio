@@ -90,6 +90,7 @@ def test_failed_download_reports_the_error_and_leaves_nothing_half_done(appimage
 def test_install_command_is_pinned_and_isolated(tmp_path):
     cmd = gpu_runtime._install_command(tmp_path / "uv", tmp_path / "req.txt", tmp_path / "out")
     assert cmd[1:3] == ["pip", "install"] and "--no-deps" in cmd
+    assert "--require-hashes" in cmd  # only the exact files the build pinned
     assert cmd[cmd.index("--target") + 1] == str(tmp_path / "out")
     assert cmd[cmd.index("--python") + 1] == sys.executable
 

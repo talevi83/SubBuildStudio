@@ -27,7 +27,17 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
-COOKIE_NAME = "subbuild_session"
+from app.core.config import settings
+
+
+def cookie_name_for_port(port: int) -> str:
+    """Browsers keep cookies per host, not per port: two copies of the studio on one machine
+    (say an installed one on 8000 and a dev checkout on 8010) would overwrite each other's
+    "subbuild_session" cookie and sign each other out. The port in the name keeps them apart."""
+    return f"subbuild_session_{int(port)}"
+
+
+COOKIE_NAME = cookie_name_for_port(settings.port)
 HEADER_NAME = "x-subbuild-token"
 
 _env_token = (os.environ.get("SUBBUILD_TOKEN") or "").strip()

@@ -154,6 +154,53 @@ def env_file_path() -> Path:
     return cwd_env.resolve()
 
 
+_GEMINI_ENV_LINE = r"^\s*GEMINI_API_KEY\s*=.*$"
+
+
+def env_file_gemini_key() -> Optional[str]:
+    """The GEMINI_API_KEY written in the .env file itself (not one set in the process environment)."""
+    import re
+
+    path = env_file_path()
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in content.splitlines():
+        if re.match(_GEMINI_ENV_LINE, line):
+            value = line.split("=", 1)[1].split(" #", 1)[0].strip().strip("'\"")
+            return value or None
+    return None
+
+
+def remove_gemini_api_key_from_env() -> bool:
+    """Take the Gemini key out of the .env file (it lives in the encrypted key vault now).
+    True when the file had one."""
+    import re
+
+    from app.core.private_files import write_private_text
+
+    path = env_file_path()
+    try:
+        content = path.read_bytes().decode("utf-8", errors="replace")  # keeps CRLF line endings as they are
+    except OSError:
+        return False
+    note = "# GEMINI_API_KEY: saved in the app's encrypted key vault (Settings -> AI providers)"
+    lines = content.splitlines(keepends=True)
+    found = False
+    out = []
+    for line in lines:
+        if re.match(_GEMINI_ENV_LINE, line.rstrip("\r\n")):
+            if not found:
+                out.append(note + ("\r\n" if line.endswith("\r\n") else "\n"))
+            found = True
+            continue
+        out.append(line)
+    if found:
+        write_private_text(path, "".join(out))
+    return found
+
+
 def save_gemini_api_key(api_key: str) -> None:
     """Persist GEMINI_API_KEY to the .env file and update the in-memory settings."""
     import re

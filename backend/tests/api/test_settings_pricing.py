@@ -319,7 +319,8 @@ def test_api_key_get_and_put_updates_settings_and_env(client: TestClient, tmp_pa
     res = client.put("/api/settings/api-key", json={"api_key": "AIzaSyTestKey1234567890"}).json()
     assert res["is_gemini_configured"] is True
     assert res["masked_api_key"] == "AIza••••••••7890"
-    assert "GEMINI_API_KEY=AIzaSyTestKey1234567890" in fake_env.read_text(encoding="utf-8")
+    # Saved in the key vault (encrypted on Windows), never in the plain-text .env
+    assert "AIzaSyTestKey1234567890" not in fake_env.read_text(encoding="utf-8")
     assert "PORT=8000" in fake_env.read_text(encoding="utf-8")
 
     sys_info = client.get("/api/system/info").json()

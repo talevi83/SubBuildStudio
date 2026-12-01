@@ -337,12 +337,12 @@ def get_api_key_status():
 @router.put("/api-key", response_model=ApiKeyResponse)
 async def update_api_key(req: ApiKeyRequest):
     from app.api.routes_system import reset_gemini_models_cache
-    from app.core.config import save_gemini_api_key
+    from app.core.provider_keys import set_legacy_google_key
 
-    save_gemini_api_key(req.api_key)
+    set_legacy_google_key(req.api_key)  # into the encrypted vault, never into .env
     reset_gemini_models_cache()
     reset_discovery_cache("google")
-    if os.environ.get("SUBBUILD_OFFLINE_DISCOVERY") != "1" and settings.is_gemini_configured:
+    if os.environ.get("SUBBUILD_OFFLINE_DISCOVERY") != "1" and is_provider_configured("google"):
         resolved = resolve_secret_key("google", allow_local_ollama_fallback=False)
         if resolved:
             await discover_for_key(resolved, force=True)

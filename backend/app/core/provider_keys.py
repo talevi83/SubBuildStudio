@@ -193,6 +193,114 @@ def encrypt_vault_at_rest() -> bool:
     return True
 
 
+# The single Gemini key from before the vault (GEMINI_API_KEY in backend/.env, PUT /api/settings/api-key)
+# lives in the vault under this id, so it is encrypted like every other key.
+LEGACY_GOOGLE_KEY_ID = "key_gemini_env"
+_LEGACY_GOOGLE_LABEL = "Gemini (from .env)"
+
+
+def _put_legacy_google_row(rows: List[Dict[str, Any]], secret: str) -> Dict[str, Any]:
+    """Create or update the legacy Gemini key row in `rows` (the caller writes the vault)."""
+    row = next((r for r in rows if r.get("id") == LEGACY_GOOGLE_KEY_ID), None)
+    if row is None:
+        row = {
+            "id": LEGACY_GOOGLE_KEY_ID,
+            "provider": "google",
+            "label": _LEGACY_GOOGLE_LABEL,
+            "api_key": secret,
+            "base_url": None,
+            "is_default": not any(r.get("provider") == "google" for r in rows),
+            "created_at": _now_iso(),
+            "verified_at": None,
+            "last_error": None,
+        }
+        rows.append(row)
+    elif row.get("api_key") != secret:
+        row.update(api_key=secret, verified_at=None, last_error=None)
+    return row
+
+
+def _drop_env_key_from_settings(key_id: str) -> None:
+    """Saved per-stage choices of the old ".env" key ("env_google") now point at its vault row."""
+    try:
+        from app.core.user_settings import load_settings, save_settings
+
+        current = load_settings()
+        changed = False
+        for name in type(current).model_fields:
+            call = getattr(current, name, None)
+            if getattr(call, "key_id", None) == "env_google":
+                call.key_id = key_id
+                changed = True
+        if changed:
+            save_settings(current)
+    except Exception as e:  # a settings problem must not undo the migration
+        logger.warning(f"Could not update saved key choices after moving the .env key: {e}")
+
+
+def migrate_env_google_key() -> Optional[str]:
+    """Startup: move GEMINI_API_KEY out of backend/.env (plain text) into the key vault, which is
+    readable by this user only and encrypted with DPAPI on Windows. Returns the vault id it lives
+    under now, or None when there was nothing to move.
+
+    The .env line is removed only after the vault has been written and read back with the key, so
+    the key is never lost. A key that comes from the process environment (not the file) is left alone.
+    """
+    from app.core.config import env_file_gemini_key, remove_gemini_api_key_from_env
+
+    if not settings.is_gemini_configured:
+        return None
+    secret = _clean_secret(settings.gemini_api_key)
+    if not secret or _clean_secret(env_file_gemini_key()) != secret:
+        return None
+    with _lock:
+        path = _vault_path()
+        if path.exists() and _parse_vault(path) is None:
+            logger.warning("Kept GEMINI_API_KEY in .env: the key vault can't be read right now")
+            return None
+        rows = _read_raw()
+        existing = next(
+            (r for r in rows if r.get("provider") == "google" and _clean_secret(r.get("api_key")) == secret), None
+        )
+        if existing is None:
+            existing = _put_legacy_google_row(rows, secret)
+            _write_raw(rows)
+        key_id = existing["id"]
+        saved = _parse_vault(path) or []
+        if not any(r.get("id") == key_id and _clean_secret(r.get("api_key")) == secret for r in saved):
+            logger.warning("Kept GEMINI_API_KEY in .env: it could not be confirmed in the key vault")
+            return None
+    remove_gemini_api_key_from_env()
+    settings.gemini_api_key = None
+    _drop_env_key_from_settings(key_id)
+    logger.info("Moved GEMINI_API_KEY from .env into the encrypted key vault")
+    return key_id
+
+
+def set_legacy_google_key(api_key: str) -> None:
+    """PUT /api/settings/api-key (the single-key API from before the vault): saves the Gemini key in
+    the vault, never in .env; an empty key removes it. Other saved Google keys are left as they are."""
+    from app.core.config import remove_gemini_api_key_from_env
+
+    secret = _clean_secret(api_key)
+    with _lock:
+        rows = _read_raw()
+        if secret:
+            _put_legacy_google_row(rows, secret)
+            _write_raw(rows)
+        else:
+            row = next((r for r in rows if r.get("id") == LEGACY_GOOGLE_KEY_ID), None)
+            if row is not None:
+                rows = [r for r in rows if r.get("id") != LEGACY_GOOGLE_KEY_ID]
+                if row.get("is_default"):
+                    same = [r for r in rows if r.get("provider") == "google"]
+                    if same:
+                        same[0]["is_default"] = True
+                _write_raw(rows)
+    remove_gemini_api_key_from_env()
+    settings.gemini_api_key = None
+
+
 def _public_record(row: Dict[str, Any], source: str = "vault") -> Dict[str, Any]:
     provider = row["provider"]
     secret = row.get("api_key") or ""
@@ -409,6 +517,16 @@ def resolve_secret_key(
                 label=env_row["label"],
                 api_key=env_row["api_key"],
                 source="env",
+            )
+        # The .env key was moved into the vault (migrate_env_google_key): same key, new home
+        moved = next((r for r in rows if r.get("id") == LEGACY_GOOGLE_KEY_ID), None)
+        if moved:
+            return ResolvedProviderKey(
+                id=moved["id"],
+                provider=prov,
+                label=moved.get("label") or _LEGACY_GOOGLE_LABEL,
+                api_key=moved.get("api_key") or "",
+                source="vault",
             )
         return None
 

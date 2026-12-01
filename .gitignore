@@ -59,3 +59,7 @@ window.json
 
 # Local helper for creating signed release tags (not part of the app)
 release-tag.bat
+
+# Files Claude sessions leave for review, and the updater's list of installed release files
+Claude outputs/
+.subbuild-release-files

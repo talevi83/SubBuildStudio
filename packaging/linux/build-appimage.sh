@@ -153,8 +153,11 @@ grep -E '^[[:space:]]*nvidia-' "$SRC/backend/requirements.txt" > "$WORK/requirem
 uv pip install --python "$PY" --break-system-packages \
     -r "$WORK/requirements-no-gpu.txt" -r "$SRC/packaging/requirements-desktop.txt" \
     -r "$REPO/packaging/linux/requirements-linux.txt"
-uv pip compile --quiet --no-header --no-annotate --python-version "$PY_VERSION" \
+# --generate-hashes: the download on the user's machine installs only these exact files
+# (gpu_runtime.py runs uv with --require-hashes), whatever the package index serves later
+uv pip compile --quiet --no-header --no-annotate --generate-hashes --python-version "$PY_VERSION" \
     --python-platform x86_64-manylinux_2_28 "$WORK/requirements-gpu.in" -o "$SRC/packaging/gpu-requirements.txt"
+grep -q -- '--hash=sha256:' "$SRC/packaging/gpu-requirements.txt" || die "gpu-requirements.txt has no hashes"
 echo "    GPU libraries offered as a download:"; sed 's/^/      /' "$SRC/packaging/gpu-requirements.txt"
 "$PY" - <<'EOF' || die "an NVIDIA package ended up in the AppImage"
 import importlib.util, sys
