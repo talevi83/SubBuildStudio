@@ -341,7 +341,7 @@ Optional environment defaults (fallback defaults — per-stage AI models, Cost-S
 | `SUBBUILD_NO_UPDATE` | `0` | Set to `1` (or pass `--no-update` to `run.bat`/`run.sh`) to skip the pre-launch Git Release auto-update check. |
 | `SUBBUILD_TOKEN` | random per launch | Session token. Every `/api` and `/ws` request needs it (as an HttpOnly cookie set by opening `/?token=<token>` once, or an `X-SubBuild-Token` header), so other programs, other Windows accounts and the LAN can't use the API. The desktop app and `run.bat` / `run.sh` set it for you; set it yourself only for development. |
 
-API keys saved in the Settings Key Vault (or the first-run dialog) are persisted to `storage/provider_keys.json` (and legacy Google keys via `/api/settings/api-key` also write to `.env`). A key typed on the Ingest screen for a single job is used in memory for that run only and is never written to disk.
+API keys saved in the Settings Key Vault (or the first-run dialog) are persisted to `storage/provider_keys.json` (readable by the current user only, and encrypted with Windows DPAPI on Windows). The legacy single-key API `/api/settings/api-key` saves into the same vault, and a `GEMINI_API_KEY` left in `backend/.env` from older versions is moved into the vault on the next start, so no API key stays in a plain-text file. A key typed on the Ingest screen for a single job is used in memory for that run only and is never written to disk.
 
 ### 3. Frontend Setup
 ```bash
@@ -427,7 +427,7 @@ Every release tag also gets a self-contained AppImage for x86_64 Linux, built by
 
 ## 📦 Windows Installer (`SubBuild-Studio-Setup.exe`)
 
-For people who should not need Python, Node.js or a terminal, every release tag also gets a Windows installer, built by `.github/workflows/release-windows.yml` and attached to the GitHub release (`releases/latest/download/SubBuild-Studio-Setup.exe` always points at the newest one). Run the workflow by hand (*Actions → Windows installer → Run workflow*) to get a test build of any branch as a run artifact.
+For people who should not need Python, Node.js or a terminal, every release tag also gets a Windows installer, built by `.github/workflows/release-windows.yml` and attached to the GitHub release (`releases/latest/download/SubBuild-Studio-Setup.exe` always points at the newest one). Every installer (Windows, macOS, Linux) is published with a `.sha256` file and a signed build-provenance attestation (`gh attestation verify <file> -R talevi83/SubBuildStudio`). The build jobs run with a read-only token; only a separate publish job, which runs no third-party build code, can write to the release. Run the workflow by hand (*Actions → Windows installer → Run workflow*) to get a test build of any branch as a run artifact.
 
 - **What it ships:** the release's source tree without the development-only parts, the interface already built (`frontend/dist`, so no Node.js), `ffmpeg`/`ffprobe`, python.org's Python 3.12 (`python/`), and [`uv`](https://github.com/astral-sh/uv) (`tools/uv.exe`). Staged by `packaging/windows/stage.ps1`, packed by Inno Setup from `packaging/windows/SubBuildStudio.iss`.
 - **Per-user install, no administrator rights:** `%LOCALAPPDATA%\Programs\SubBuild Studio`, with Start-menu and optional desktop shortcuts that open the desktop window (`packaging/launcher.py`). Projects, settings and API keys live in `%LOCALAPPDATA%\SubBuild Studio`, so reinstalling or uninstalling never touches them.
@@ -446,6 +446,7 @@ SubBuild Studio runs directly from the Git repository via `run.bat` (Windows) or
    - Compares the installed version (the newest local Git tag; in a release zip, [`VERSION`](VERSION), which GitHub fills in from the tag - never edit it by hand) against published `origin` semver release tags (`vX.Y.Z`) only, ignoring raw unreleased commits on development/main branches.
    - **Offline & developer-safe:** Network errors never block startup. In `--auto` mode, pulls are skipped automatically if you are on a feature branch (non-`main`) or have uncommitted tracked edits (`dirty_worktree`), and `--ff-only` prevents unexpected merges.
    - **Dependency & UI sync:** Automatically syncs `requirements.txt` changes if updated, while `run.bat` / `run.sh` rebuild `frontend/dist` whenever frontend files change.
+   - **Signed releases (copies without `.git`):** when signatures are required (a `release-signers` file is present), the tag's signature is checked first and the release ZIP is downloaded by the exact commit the signature covers (`zipball/<sha>`, and the archive's folder must name that commit), so a tag moved after the check can't swap in other code. Files that the previous release installed and the new one dropped are removed (listed in `.subbuild-release-files`; a rollback restores them).
    - **Skip update check:** Pass `--no-update` (`run.bat --no-update` / `./run.sh --no-update`) or set `SUBBUILD_NO_UPDATE=1`.
 2. **In-app version badge & Settings updater:**
    - The **Sidebar** displays the installed version badge and highlights available releases with one click to Settings.
@@ -469,19 +470,19 @@ SubBuild Studio uses a **Multi-Layer Hybrid Test Pyramid** combining fast in-pro
 flowchart TD
     E2E["Black-Box UI E2E — Java 21 + Selenium 4 POM (18 tests)"]
     BAPI["Black-Box API & Security — Java 21 + RestAssured (35 tests)"]
-    FE["Frontend UI & Store — Vitest + RTL (85 tests) + oxlint + tsc"]
+    FE["Frontend UI & Store — Vitest + RTL (87 tests) + oxlint + tsc"]
     PIPE["Backend API, Pipeline & Security — Pytest (462 tests)"]
     UNIT["Pure Unit & Domain Rules — Pytest (358 tests)"]
     E2E --> BAPI --> FE --> PIPE --> UNIT
 ```
 
-### 1. Backend Pytest Suite (`backend/tests/`, 820 tests)
+### 1. Backend Pytest Suite (`backend/tests/`, 851 tests)
 Tests are organized into explicit architectural layers with shared builders/fakes (`tests/fixtures/`) and registered markers in `backend/pytest.ini`:
 
 ```powershell
 cd backend
 
-# Run the full suite (820 tests)
+# Run the full suite (851 tests)
 .\.venv\Scripts\python.exe -m pytest -q
 
 # Run by architectural layer or execution tag
@@ -497,11 +498,11 @@ cd backend
 - **`tests/pipeline/`**: Gender in translation on a real two-speaker video (`tests/fixtures/media/conversation_2_genders.mp4` + its script in `conversation_2_genders.json`: voice pitch, diarization, who is spoken to, and the 2nd-person re-check; the diarization test runs when the speaker model is cached in `backend/storage/models`), end-to-end pipeline on generated FFmpeg clips, Whisper threading/OOM fallback/cancellation, Gemini/LLM batching/retries/Flex tier cooldown & single-attempt re-probe (`test_flex.py`), FinOps dHash pre-filtering & Ollama local pre-tagging, OCR & tactical comms boost, foreign speech, sync alignment/burned-in detection, gap recovery, word snapping, video embedding, and per-job logging.
 - **`tests/security/`**: Per-launch session token (`X-SubBuild-Token` & HttpOnly cookie) and UNC path refusal, CSRF Origin/Fetch-Metadata & Host validation, anti-framing/CSP security headers, FFmpeg `-protocol_whitelist file` & AST audit, and `Content-Length` upload limits.
 
-### 2. Frontend Checks & Tests (`frontend/`, 85 tests across 16 test files)
+### 2. Frontend Checks & Tests (`frontend/`, 87 tests across 17 test files)
 ```powershell
 cd frontend
 npm run lint    # oxlint
-npm test        # Vitest + React Testing Library (85 tests)
+npm test        # Vitest + React Testing Library (87 tests)
 npm run build   # tsc -b + vitest run + vite build
 ```
 
@@ -530,7 +531,7 @@ mvn test -Pregression "-Dsubbuild.headless=true"
 - **Branch flow (`feature/*` → `main`):** Work is developed on feature/fix branches and merged into **`main`** via Pull Request after passing automated verification (GitHub Actions + Jenkins: pytest, frontend checks, Java RestAssured/Selenium).
 - **Self-Hosted Jenkins CI (Raspberry Pi 4 8GB, Linux `aarch64`):** Configured via [`Jenkinsfile`](Jenkinsfile) and triggered automatically on pushes and PRs to `main` via **GitHub Webhook** (plus manual parameterized runs with `JAVA_PROFILE=regression|smoke`, `RUN_BACKEND_PYTEST`, and `RUN_FRONTEND_CHECKS`).
   1. **Preflight Check:** Verifies `python3`, `node`, `npm`, `java`, `mvn`, `ffmpeg`, and `chromium`/`chromedriver`.
-  2. **Backend Pytest (`820` tests):** Provisions `backend/.venv` (filtering out `nvidia-*` CUDA packages, cached by `requirements.txt` SHA-256) and emits JUnit XML.
+  2. **Backend Pytest (`851` tests):** Provisions `backend/.venv` (filtering out `nvidia-*` CUDA packages, cached by `requirements.txt` SHA-256) and emits JUnit XML.
   3. **Frontend Checks & Build (`85` Vitest + Vite `dist`):** Runs `npm ci`, `oxlint`, `tsc -b`, `vitest run`, and `vite build` so `backend/app/main.py` serves `frontend/dist` for Selenium tests.
   4. **Java Black-Box QA (`53` regression / `9` smoke):** Executes `mvn -B clean test -P"${JAVA_PROFILE}" -Dsubbuild.headless=true -Dsubbuild.timeoutSeconds=30`, then publishes unified JUnit results and archives `ExtentReports` HTML + failure screenshots.
 - **Cross-Platform Driver & Headless Resolution (`TestConfig` + `DriverFactory`):** Auto-enables `--headless=new` in `CI`/`JENKINS_URL`/`GITHUB_ACTIONS` or display-less Linux environments; preserves Selenium Manager on Windows and GitHub Actions (`ubuntu-latest` `x86_64`), and automatically falls back to OS-packaged `/usr/bin/chromium` + `/usr/bin/chromedriver` on Linux ARM64 (`aarch64`).
