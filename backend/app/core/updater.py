@@ -34,6 +34,13 @@ GITHUB_COMPARE_API = f"https://api.github.com/repos/{GITHUB_REPO}/compare/{{base
 GITHUB_TAG_REF_API = f"https://api.github.com/repos/{GITHUB_REPO}/git/ref/tags/{{tag}}"
 GITHUB_TAG_OBJ_API = f"https://api.github.com/repos/{GITHUB_REPO}/git/tags/{{sha}}"
 GITHUB_RELEASE_ZIP_URL = f"https://api.github.com/repos/{GITHUB_REPO}/zipball/refs/tags/{{tag}}"
+# A signed release is downloaded by the exact commit its signature covers, never by tag name: a tag
+# can be moved (or swapped for an unsigned one) between the signature check and the download.
+GITHUB_COMMIT_ZIP_URL = f"https://api.github.com/repos/{GITHUB_REPO}/zipball/{{sha}}"
+_FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+# Files the last ZIP update installed (one relative path per line). The next ZIP update removes the
+# ones its release no longer has, so deleted modules don't linger in the install.
+RELEASE_MANIFEST_FILE = ".subbuild-release-files"
 # Release tags are only trusted when they point at a commit that is already on one of these branches
 # (an accidental or rogue tag on some other branch is never installed automatically).
 RELEASE_BRANCHES = ("origin/main", "origin/master")
@@ -55,6 +62,7 @@ _PROTECTED_ZIP_PATHS = (
     "webview",
     "window.json",
     "launcher.log",
+    RELEASE_MANIFEST_FILE,
 )
 
 # Written by the Windows installer build (packaging/windows/stage.ps1, "windows"), the macOS app
@@ -603,8 +611,33 @@ def _verify_ssh_signature_payload(signers_file: Path, payload: str, signature: s
             return False, str(exc)
 
 
+def _signed_payload_commit(payload: str) -> Optional[str]:
+    """The commit a signed tag object points at ("object <sha>" + "type commit" in its header)."""
+    header = payload.split("\n\n", 1)[0].splitlines()
+    fields = {}
+    for line in header:
+        key, _, value = line.partition(" ")
+        fields.setdefault(key, value.strip())
+    sha = fields.get("object", "").lower()
+    if fields.get("type") != "commit" or not _FULL_SHA_RE.match(sha):
+        return None
+    return sha
+
+
 def _verify_github_release_tag_signature(root: Path, tag: str, timeout: float = 15.0) -> Tuple[bool, str]:
     """Verify a release tag's Git signature via GitHub's Git Tags API (and local `release-signers`)."""
+    ok, detail, _commit = verify_github_release_tag_commit(root, tag, timeout=timeout)
+    return ok, detail
+
+
+def verify_github_release_tag_commit(
+    root: Path, tag: str, timeout: float = 15.0
+) -> Tuple[bool, str, Optional[str]]:
+    """(signature ok, detail, signed commit sha) for a release tag, via GitHub's Git Tags API.
+
+    The commit comes from the signed payload itself, so whatever is downloaded for it afterwards
+    is exactly what the release key signed.
+    """
     try:
         ref_data = _github_get_json(
             GITHUB_TAG_REF_API.format(tag=urllib.parse.quote(tag, safe="")),
@@ -618,20 +651,25 @@ def _verify_github_release_tag_signature(root: Path, tag: str, timeout: float = 
             timeout=timeout,
         )
     except Exception as exc:
-        return False, str(exc) or "Failed to fetch tag signature from GitHub API"
+        return False, str(exc) or "Failed to fetch tag signature from GitHub API", None
 
     ver = (tag_data.get("verification") or {}) if isinstance(tag_data, dict) else {}
     sig = (ver.get("signature") or "").strip()
     payload = ver.get("payload") or ""
     if not sig or not payload:
-        return False, "error: no signature found"
+        return False, "error: no signature found", None
     if f"\ntag {tag}\n" not in payload:
-        return False, "error: tag payload mismatch"
+        return False, "error: tag payload mismatch", None
+    commit = _signed_payload_commit(payload)
+    if commit is None:
+        return False, "error: the signed tag does not point at a commit", None
 
     signers = root / RELEASE_SIGNERS_FILE
     if signers.is_file():
-        return _verify_ssh_signature_payload(signers, payload, sig)
-    return bool(ver.get("verified")), str(ver.get("reason") or "")
+        ok, detail = _verify_ssh_signature_payload(signers, payload, sig)
+    else:
+        ok, detail = bool(ver.get("verified")), str(ver.get("reason") or "")
+    return ok, detail, (commit if ok else None)
 
 
 def verify_release_tag(root: Path, tag: str) -> Tuple[bool, str]:
@@ -682,12 +720,19 @@ def _is_protected_rel_path(rel_posix: str) -> bool:
 
 
 def _download_and_extract_release_zip(
-    tag: str, temp_dir: Path, timeout: float = 60.0
+    tag: str, temp_dir: Path, timeout: float = 60.0, commit: Optional[str] = None
 ) -> Tuple[Optional[Path], Optional[str]]:
-    """Download the GitHub release ZIP for `tag` and safely extract it into `temp_dir`."""
+    """Download the GitHub release ZIP for `tag` and safely extract it into `temp_dir`.
+
+    With `commit` (a signed release), the archive of exactly that commit is downloaded and its
+    top folder ("owner-repo-<sha>") must name the same commit.
+    """
     zip_path = temp_dir / "release.zip"
     extract_dir = temp_dir / "extracted"
-    url = GITHUB_RELEASE_ZIP_URL.format(tag=urllib.parse.quote(tag, safe=""))
+    if commit:
+        url = GITHUB_COMMIT_ZIP_URL.format(sha=urllib.parse.quote(commit, safe=""))
+    else:
+        url = GITHUB_RELEASE_ZIP_URL.format(tag=urllib.parse.quote(tag, safe=""))
     req = urllib.request.Request(
         url,
         headers={"Accept": "application/vnd.github+json", "User-Agent": "SubBuild-Studio-Updater"},
@@ -708,9 +753,50 @@ def _download_and_extract_release_zip(
 
     top_entries = list(extract_dir.iterdir())
     top_dirs = [p for p in top_entries if p.is_dir()]
+    if commit:
+        if len(top_entries) != 1 or len(top_dirs) != 1:
+            return None, "The release archive does not have the expected layout."
+        if not _archive_dir_matches_commit(top_dirs[0].name, commit):
+            return None, f"The release archive is not commit {commit[:12]}."
+        return top_dirs[0], None
     if len(top_entries) == 1 and len(top_dirs) == 1:
         return top_dirs[0], None
     return extract_dir, None
+
+
+def _archive_dir_matches_commit(dir_name: str, commit: str) -> bool:
+    """GitHub names a commit archive's top folder "<owner>-<repo>-<abbreviated sha>"."""
+    short = dir_name.rsplit("-", 1)[-1].lower()
+    return len(short) >= 7 and bool(re.fullmatch(r"[0-9a-f]+", short)) and commit.lower().startswith(short)
+
+
+def _read_release_manifest(root: Path) -> Optional[set]:
+    try:
+        text = (root / RELEASE_MANIFEST_FILE).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    return {line.strip() for line in text.splitlines() if line.strip()}
+
+
+def _stale_release_files(root: Path, previous: Optional[set], current: set) -> list[Path]:
+    """Files the previous release installed that the new one no longer has (still on disk)."""
+    if not previous:
+        return []
+    stale: list[Path] = []
+    root_resolved = root.resolve()
+    for rel_posix in sorted(previous - current):
+        if not rel_posix or _is_protected_rel_path(rel_posix) or rel_posix.startswith("/"):
+            continue
+        rel = Path(rel_posix)
+        if rel.is_absolute() or ".." in rel.parts:
+            continue
+        target = root / rel
+        try:
+            if target.is_file() and not target.is_symlink() and target.resolve().is_relative_to(root_resolved):
+                stale.append(rel)
+        except OSError:
+            continue
+    return stale
 
 
 def _restore_zip_backup(
@@ -794,7 +880,20 @@ def _apply_zip_update(
     target_ref = str(status["target_ref"])
     prev_version = status["current_version"]
 
-    on_main, release_branch = _verify_github_tag_on_main(target_ref)
+    pinned_commit: Optional[str] = None
+    if require_signed_tags(root):
+        signed, detail, pinned_commit = verify_github_release_tag_commit(root, target_ref)
+        if not signed or not pinned_commit:
+            reply = dict(base_reply)
+            reply["skipped_reason"] = "unsigned_tag"
+            reply["message"] = f"Skipped update: release {target_ref} has no valid signature."
+            logger.warning("Updater apply skipped: signature check for %s failed: %s", target_ref, detail)
+            return reply
+        logger.info(
+            "Updater: release %s (%s) is signed by a trusted key (%s)", target_ref, pinned_commit[:12], detail[:200]
+        )
+
+    on_main, release_branch = _verify_github_tag_on_main(pinned_commit or target_ref)
     if on_main is None:
         reply = dict(base_reply)
         reply["skipped_reason"] = "no_release_branch"
@@ -808,16 +907,6 @@ def _apply_zip_update(
         logger.warning("Updater apply skipped: %s is not an ancestor of %s", target_ref, release_branch)
         return reply
 
-    if require_signed_tags(root):
-        signed, detail = verify_release_tag(root, target_ref)
-        if not signed:
-            reply = dict(base_reply)
-            reply["skipped_reason"] = "unsigned_tag"
-            reply["message"] = f"Skipped update: release {target_ref} has no valid signature."
-            logger.warning("Updater apply skipped: signature check for %s failed: %s", target_ref, detail)
-            return reply
-        logger.info("Updater: release %s is signed by a trusted key (%s)", target_ref, detail[:200])
-
     req_file = root / "backend" / "requirements.txt"
     pkg_file = root / "frontend" / "package.json"
     req_before = _file_sha256(req_file)
@@ -825,7 +914,10 @@ def _apply_zip_update(
 
     with tempfile.TemporaryDirectory() as tmp_str:
         tmp_dir = Path(tmp_str)
-        extracted_root, err = _download_and_extract_release_zip(target_ref, tmp_dir)
+        if pinned_commit:
+            extracted_root, err = _download_and_extract_release_zip(target_ref, tmp_dir, commit=pinned_commit)
+        else:
+            extracted_root, err = _download_and_extract_release_zip(target_ref, tmp_dir)
         if extracted_root is None:
             reply = dict(base_reply)
             reply["message"] = err or "Failed to download release archive."
@@ -836,6 +928,8 @@ def _apply_zip_update(
         backed_up_files: list[Path] = []
         added_files: list[Path] = []
         fe_changed = False
+        release_files: set = set()
+        previous_files = _read_release_manifest(root)
 
         for src_file in extracted_root.rglob("*"):
             if not src_file.is_file():
@@ -844,6 +938,7 @@ def _apply_zip_update(
             rel_posix = rel.as_posix()
             if _is_protected_rel_path(rel_posix):
                 continue
+            release_files.add(rel_posix)
             dst_file = root / rel
             src_bytes = src_file.read_bytes()
             file_changed = (not dst_file.is_file()) or (dst_file.read_bytes() != src_bytes)
@@ -862,6 +957,21 @@ def _apply_zip_update(
             # copyfile updates mtime to now so run.bat/run.sh rebuilds frontend/dist when changed
             shutil.copyfile(src_file, dst_file)
             shutil.copymode(src_file, dst_file)
+
+        # Files the previous release had and this one dropped: backed up (restored by a rollback)
+        # and removed, so an old module can't keep being imported after the update.
+        for rel in _stale_release_files(root, previous_files, release_files):
+            dst_file = root / rel
+            bak = backup_dir / rel
+            bak.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dst_file, bak)
+            backed_up_files.append(rel)
+            if rel.as_posix().startswith("frontend/"):
+                fe_changed = True
+            try:
+                dst_file.unlink()
+            except OSError as exc:
+                logger.warning("Updater: could not remove %s (no longer in the release): %s", rel.as_posix(), exc)
 
         version_rel = Path("VERSION")
         version_file = root / version_rel
@@ -916,6 +1026,13 @@ def _apply_zip_update(
                 )
                 logger.warning("Updater ZIP update rolled back (%s): frontend_build_failed", target_ref)
                 return reply
+
+        try:
+            (root / RELEASE_MANIFEST_FILE).write_text(
+                "".join(f"{rel}\n" for rel in sorted(release_files)), encoding="utf-8"
+            )
+        except OSError as exc:
+            logger.warning("Updater: could not write %s: %s", RELEASE_MANIFEST_FILE, exc)
 
     return _finalize_update_success(root, status, prev_version, target_ref, req_updated, fe_rebuilt)
 
