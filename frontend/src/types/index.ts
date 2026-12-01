@@ -537,6 +537,17 @@ export interface GeminiCallSettings {
   flex?: boolean;
 }
 
+export interface CreatorPack {
+  language: string;
+  titles: string[];
+  description: string;
+  hashtags: string[];
+  chapters: { start: number; time: string; title: string }[];
+  shorts: { start: number; end: number; time: string; title: string; hook: string }[];
+  generated_at?: string;
+  from_translation: boolean;
+}
+
 export interface TranslationMemoryStats {
   enabled: boolean;
   total: number;

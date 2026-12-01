@@ -81,6 +81,7 @@ _ADDED_COLUMNS = {
         "detected_language": "VARCHAR",
         "glossary_json": "VARCHAR",
         "extra_languages_json": "VARCHAR",
+        "creator_pack_json": "VARCHAR",
         "comms_boost": "BOOLEAN NOT NULL DEFAULT 0",
         "use_embedded_subtitles": "BOOLEAN NOT NULL DEFAULT 1",
         "selected_subtitle_stream": "INTEGER",

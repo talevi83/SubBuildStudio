@@ -34,7 +34,7 @@ _LANGUAGE_RE = re.compile(r"^[^\x00-\x1f<>{}\\]{1,40}$")
 _NOT_COPIED = {
     "id", "status", "current_stage", "progress_percent", "speed_factor", "eta_seconds",
     "error_message", "warning_message", "usage_json", "history_cursor", "created_at", "updated_at",
-    "glossary_json", "target_language", "extra_languages_json", "glossary_profile",
+    "glossary_json", "target_language", "extra_languages_json", "glossary_profile", "creator_pack_json",
 }
 
 

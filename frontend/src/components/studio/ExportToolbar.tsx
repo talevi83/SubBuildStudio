@@ -12,7 +12,8 @@ import { useT } from '../../i18n';
 import { GlossaryDialog } from './GlossaryDialog';
 import { EmbedVideoDialog } from './EmbedVideoDialog';
 import { LanguageCopiesDialog } from './LanguageCopiesDialog';
-import { AlertTriangle, BookmarkPlus, ChevronDown, Download, Film, FileText, FolderDown, Languages, LayoutTemplate, Loader2, RotateCw, ScrollText, Users } from 'lucide-react';
+import { CreatorPackDialog } from './CreatorPackDialog';
+import { AlertTriangle, BookmarkPlus, Sparkles, ChevronDown, Download, Film, FileText, FolderDown, Languages, LayoutTemplate, Loader2, RotateCw, ScrollText, Users } from 'lucide-react';
 
 export const ExportToolbar: React.FC = () => {
   const activeJob = useJobStore((s) => s.activeJob);
@@ -39,6 +40,7 @@ export const ExportToolbar: React.FC = () => {
   const [embedOpen, setEmbedOpen] = useState(false);
   const [copiesOpen, setCopiesOpen] = useState(false);
   const [savingMemory, setSavingMemory] = useState(false);
+  const [creatorOpen, setCreatorOpen] = useState(false);
   const translateIntoLanguages = useJobStore((s) => s.translateIntoLanguages);
   const [moreExportsOpen, setMoreExportsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -262,6 +264,17 @@ export const ExportToolbar: React.FC = () => {
         />
       )}
 
+      {creatorOpen && (
+        <CreatorPackDialog
+          jobId={activeJob.id}
+          hasTranslation={hasTranslation}
+          targetLanguage={activeJob.target_language}
+          onClose={() => setCreatorOpen(false)}
+          onSeek={(seconds) => seekTo(seconds, true)}
+          onDownload={(url) => void downloadFile(url)}
+        />
+      )}
+
       {copiesOpen && (
         <LanguageCopiesDialog
           fileName={activeJob.file_name}
@@ -360,6 +373,16 @@ export const ExportToolbar: React.FC = () => {
             {t('toolbar.saveNextToVideo')}
           </button>
         )}
+        <button
+          onClick={() => void flushPendingEdits().then(() => setCreatorOpen(true))}
+          disabled={!hasSegments || busy}
+          title={t('creator.buttonTitle')}
+          data-testid="open-creator-pack"
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed"
+        >
+          <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+          {t('creator.button')}
+        </button>
         <button
           onClick={() => void flushPendingEdits().then(() => setEmbedOpen(true))}
           disabled={!hasSegments || busy}

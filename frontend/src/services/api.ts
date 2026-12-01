@@ -179,6 +179,18 @@ export const api = {
     return request(`${API_BASE}/jobs/${jobId}/cancel`, { method: 'POST' }, 'Failed to cancel job');
   },
 
+  getCreatorPack(jobId: string): Promise<import('../types').CreatorPack | null> {
+    return request(`${API_BASE}/jobs/${jobId}/creator-pack`, undefined, 'Could not load the creator pack');
+  },
+
+  makeCreatorPack(jobId: string, options: { use_translated: boolean; notes?: string }): Promise<import('../types').CreatorPack> {
+    return request(`${API_BASE}/jobs/${jobId}/creator-pack`, json('POST', options), 'Could not write the creator pack');
+  },
+
+  getCreatorPackDownloadUrl(jobId: string): string {
+    return `${API_BASE}/jobs/${jobId}/export/creator-pack`;
+  },
+
   translationMemoryStats(): Promise<import('../types').TranslationMemoryStats> {
     return request(`${API_BASE}/translation-memory`, undefined, 'Could not read the translation memory');
   },
