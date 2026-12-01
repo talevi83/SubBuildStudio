@@ -44,6 +44,12 @@ async def lifespan(app: FastAPI):
         encrypt_vault_at_rest()
     except Exception as e:  # never block startup; the vault keeps working unencrypted
         logger.warning(f"Could not encrypt the key vault: {e}")
+    try:
+        from app.core.provider_keys import migrate_env_google_key
+
+        migrate_env_google_key()  # GEMINI_API_KEY out of the plain-text .env, into the vault
+    except Exception as e:  # never block startup; the key keeps working from .env
+        logger.warning(f"Could not move GEMINI_API_KEY into the key vault: {e}")
     recovered = recover_interrupted_jobs()
     if recovered:
         logger.warning(f"Recovered {recovered} job(s) interrupted by a restart.")
@@ -51,7 +57,9 @@ async def lifespan(app: FastAPI):
         cleanup_storage()
     except Exception as e:  # never block startup on housekeeping
         logger.warning(f"Storage cleanup failed: {e}")
-    logger.info(f"SubBuild Studio backend initialized. Gemini configured: {settings.is_gemini_configured}")
+    from app.core.provider_keys import is_provider_configured
+
+    logger.info(f"SubBuild Studio backend initialized. Gemini configured: {is_provider_configured('google')}")
     discovery_task = None
     if os.environ.get("SUBBUILD_OFFLINE_DISCOVERY") != "1":
         async def _startup_discover():
@@ -159,6 +167,12 @@ async def websocket_job_endpoint(websocket: WebSocket, job_id: str):
 
 
 
+def _google_configured() -> bool:
+    from app.core.provider_keys import is_provider_configured
+
+    return is_provider_configured("google")
+
+
 class NoCacheIndexStaticFiles(StaticFiles):
     async def get_response(self, path: str, scope):
         response = await super().get_response(path, scope)
@@ -181,7 +195,7 @@ else:
         return {
             "status": "online",
             "app": "SubBuild Studio API",
-            "gemini_configured": settings.is_gemini_configured,
+            "gemini_configured": _google_configured(),
         }
 
 
