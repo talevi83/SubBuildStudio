@@ -648,6 +648,11 @@ export const api = {
   },
 
   /** The backend's own log file. */
+  /** System facts and the end of the server log for a problem report (scrubbed of keys and names) */
+  getDiagnostics(): Promise<{ text: string }> {
+    return request(`${API_BASE}/system/diagnostics`, undefined, 'Could not read the technical details');
+  },
+
   getServerLogUrl(): string {
     return `${API_BASE}/system/log`;
   },

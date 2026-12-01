@@ -15,6 +15,7 @@ import { StorageSection } from './StorageSection';
 import { NotificationsSection } from './NotificationsSection';
 import { TranslationMemorySection } from './TranslationMemorySection';
 import { WatchFoldersSection } from './WatchFoldersSection';
+import { useReportStore } from '../../store/useReportStore';
 import { openGpuLibsDialog } from '../../utils/gpuLibs';
 import { ApiKeySection } from './ApiKeySection';
 import {
@@ -1622,17 +1623,15 @@ export const SettingsScreen: React.FC = () => {
           </div>
 
           <div className="pt-3 border-t border-line/60 flex flex-wrap gap-2">
-            <a
-              href="https://github.com/talevi83/SubBuildStudio/issues/new?template=bug_report.md"
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={() => useReportStore.getState().openReport()}
               data-testid="settings-report-bug"
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-sunken border border-line hover:border-rose-500/40 hover:bg-rose-500/10 text-xs font-medium text-zinc-300 hover:text-rose-300 transition-colors"
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-sunken border border-line hover:border-rose-500/40 hover:bg-rose-500/10 text-xs font-medium text-zinc-300 hover:text-rose-300 transition-colors cursor-pointer"
             >
               <Bug className="w-3.5 h-3.5 text-rose-400" />
               <span>{t('settings.reportBug')}</span>
-              <ExternalLink className="w-3 h-3 opacity-60" />
-            </a>
+            </button>
             <a
               href="https://github.com/talevi83/SubBuildStudio/issues/new?template=feature_request.md"
               target="_blank"
