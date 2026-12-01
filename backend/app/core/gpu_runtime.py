@@ -3,7 +3,8 @@
 cuBLAS and cuDNN (~1.5 GB) would more than double the AppImage, and most machines have no NVIDIA
 card, so the AppImage ships without them (packaging/linux/build-appimage.sh). When the studio finds
 an NVIDIA card it offers to download them: `uv pip install --target` into the data folder, with the
-exact versions the build pinned (packaging/gpu-requirements.txt). They stay there across updates
+exact versions and file hashes the build pinned (packaging/gpu-requirements.txt, checked with
+--require-hashes: a package the index serves that isn't byte-for-byte the pinned file is refused). They stay there across updates
 of the AppImage; app.core.hardware loads them at start, or right after the download.
 
 Configured by the launcher in the AppImage only (packaging/launcher.py, prepare_environment):
@@ -83,8 +84,9 @@ def _tail(text: str, lines: int = 8) -> str:
 
 def _install_command(uv: Path, requirements: Path, target: Path) -> List[str]:
     # --no-deps: the list is complete and pinned (uv pip compile at build time)
+    # --require-hashes: every downloaded file must match a hash the build recorded
     return [str(uv), "pip", "install", "--python", sys.executable, "--target", str(target),
-            "--no-deps", "--no-progress", "-r", str(requirements)]
+            "--no-deps", "--require-hashes", "--no-progress", "-r", str(requirements)]
 
 
 def _install() -> None:
