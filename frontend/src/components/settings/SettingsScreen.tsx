@@ -14,6 +14,7 @@ import { api } from '../../services/api';
 import { StorageSection } from './StorageSection';
 import { NotificationsSection } from './NotificationsSection';
 import { TranslationMemorySection } from './TranslationMemorySection';
+import { WatchFoldersSection } from './WatchFoldersSection';
 import { openGpuLibsDialog } from '../../utils/gpuLibs';
 import { ApiKeySection } from './ApiKeySection';
 import {
@@ -1511,6 +1512,8 @@ export const SettingsScreen: React.FC = () => {
       {(activeNav === 'all' || activeNav === 'models') && <TranslationMemorySection />}
 
       {(activeNav === 'all' || activeNav === 'system') && <NotificationsSection />}
+
+      {(activeNav === 'all' || activeNav === 'system') && <WatchFoldersSection />}
 
       {/* Row 4: 2-Column Bento Grid — Storage (left) & Diagnostics + Feedback (right) */}
       {(activeNav === 'all' || activeNav === 'system') && <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">

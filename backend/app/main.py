@@ -25,7 +25,7 @@ from app.core.housekeeping import cleanup_storage, uploads_dir
 from app.core.ws_manager import ws_manager
 from app.core.updater import read_version_file
 from app.api import routes_system, routes_media, routes_jobs, routes_export, routes_settings, routes_glossary, routes_storage, routes_history
-from app.api import routes_creator, routes_translation_memory
+from app.api import routes_creator, routes_translation_memory, routes_watch
 from app.pipeline.orchestrator import recover_interrupted_jobs
 
 from app.core.job_logging import setup_logging
@@ -78,7 +78,12 @@ async def lifespan(app: FastAPI):
         # way into the studio. Printed, not logged, so the token never lands in server.log.
         host = "localhost" if settings.host in ("0.0.0.0", "127.0.0.1", "::", "[::]") else settings.host
         print(f"\n  Open SubBuild Studio: http://{host}:{settings.port}{bootstrap_path(SESSION_TOKEN)}\n", flush=True)
+    from app.core.watch_folders import watch_service
+
+    if os.environ.get("SUBBUILD_DISABLE_WATCH") != "1":
+        watch_service.start()  # new videos in watch folders become projects
     yield
+    await watch_service.stop()
     if discovery_task is not None and not discovery_task.done():
         discovery_task.cancel()
     logger.info("Shutting down SubBuild Studio backend...")
@@ -153,6 +158,7 @@ app.include_router(routes_storage.router)
 app.include_router(routes_history.router)
 app.include_router(routes_translation_memory.router)
 app.include_router(routes_creator.router)
+app.include_router(routes_watch.router)
 
 
 @app.websocket("/ws/jobs/{job_id}")

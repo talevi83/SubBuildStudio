@@ -22,6 +22,8 @@ os.environ["ALLOWED_HOSTS"] = '["localhost", "127.0.0.1", "testserver"]'
 os.environ["GEMINI_API_KEY"] = ""
 os.environ["GEMINI_BATCH_SIZE"] = "35"
 os.environ.setdefault("SUBBUILD_OFFLINE_DISCOVERY", "1")
+# The watch-folder scanner is driven by its own tests (tests/api/test_watch_folders.py), never in the background
+os.environ["SUBBUILD_DISABLE_WATCH"] = "1"
 # Fixed session token (app.core.auth reads it at import); every TestClient sends it by default.
 # Tests that check the guard itself pass headers={"X-SubBuild-Token": ""} to go without it.
 TEST_SESSION_TOKEN = "test-session-token"

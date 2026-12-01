@@ -731,6 +731,22 @@ class DesktopApi:
         except Exception:
             return None
 
+    def pick_folder(self) -> Optional[str]:
+        """Native folder picker (watch folders); the path, '' if cancelled, or None if unavailable."""
+        if self._window is None:
+            return None
+        try:
+            import webview
+
+            dialog_type = getattr(getattr(webview, "FileDialog", None), "FOLDER", getattr(webview, "FOLDER_DIALOG", 20))
+            picked = self._window.create_file_dialog(dialog_type)
+            if not picked:
+                return ""
+            first = picked[0] if isinstance(picked, (list, tuple)) else str(picked)
+            return str(first) if first else ""
+        except Exception:
+            return None
+
     def pick_media_files(self) -> Optional[list]:
         """Open a native multi-file picker for local media; returns paths list, [] if cancelled, or None if unavailable."""
         if self._window is None:

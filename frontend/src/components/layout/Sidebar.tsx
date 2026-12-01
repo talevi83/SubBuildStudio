@@ -133,6 +133,12 @@ export const Sidebar: React.FC = () => {
     return () => clearInterval(timer);
   }, [hasBackgroundWork, fetchJobs]);
 
+  // Projects can also start on their own (a watch folder, extra languages): look now and then
+  useEffect(() => {
+    const timer = setInterval(fetchJobs, 15000);
+    return () => clearInterval(timer);
+  }, [fetchJobs]);
+
   const activeQueueJobs = jobs.filter((j) => isActiveStatus(j.status));
   const queuedJobs = activeQueueJobs.filter((j) => j.status === 'QUEUED' || j.status === 'IDLE');
   const runningJobs = activeQueueJobs.filter((j) => j.status !== 'QUEUED' && j.status !== 'IDLE');

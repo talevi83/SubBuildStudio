@@ -341,3 +341,19 @@ def test_launcher_active_statuses_match_orchestrator(launcher):
 
     assert launcher.ACTIVE_STATUSES == {s.value for s in ORCHESTRATOR_ACTIVE_STATUSES} - {"IDLE"}
 
+
+
+def test_pick_folder_uses_the_native_folder_dialog(launcher, monkeypatch):
+    calls = []
+
+    class Window:
+        def create_file_dialog(self, kind, **kw):
+            calls.append(kind)
+            return ("C:\\Exports",)
+
+    web = types.SimpleNamespace(FileDialog=types.SimpleNamespace(FOLDER=20, OPEN=10))
+    monkeypatch.setitem(sys.modules, "webview", web)
+    api = launcher.DesktopApi()
+    assert api.pick_folder() is None  # no window yet
+    api._window = Window()
+    assert api.pick_folder() == "C:\\Exports" and calls == [20]

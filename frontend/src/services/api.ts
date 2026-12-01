@@ -179,6 +179,26 @@ export const api = {
     return request(`${API_BASE}/jobs/${jobId}/cancel`, { method: 'POST' }, 'Failed to cancel job');
   },
 
+  listWatchFolders(): Promise<import('../types').WatchFolder[]> {
+    return request(`${API_BASE}/watch-folders`, undefined, 'Could not load the watch folders');
+  },
+
+  addWatchFolder(path: string, config: Partial<JobConfig>, processExisting: boolean): Promise<import('../types').WatchFolder[]> {
+    return request(
+      `${API_BASE}/watch-folders`,
+      json('POST', { path, config, process_existing: processExisting }),
+      'Could not add the folder'
+    );
+  },
+
+  updateWatchFolder(id: string, changes: { enabled?: boolean; config?: Partial<JobConfig> }): Promise<import('../types').WatchFolder[]> {
+    return request(`${API_BASE}/watch-folders/${id}`, json('PATCH', changes), 'Could not update the folder');
+  },
+
+  removeWatchFolder(id: string): Promise<import('../types').WatchFolder[]> {
+    return request(`${API_BASE}/watch-folders/${id}`, { method: 'DELETE' }, 'Could not remove the folder');
+  },
+
   getCreatorPack(jobId: string): Promise<import('../types').CreatorPack | null> {
     return request(`${API_BASE}/jobs/${jobId}/creator-pack`, undefined, 'Could not load the creator pack');
   },

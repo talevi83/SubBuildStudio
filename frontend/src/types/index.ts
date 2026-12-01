@@ -537,6 +537,16 @@ export interface GeminiCallSettings {
   flex?: boolean;
 }
 
+export interface WatchFolder {
+  id: string;
+  path: string;
+  enabled: boolean;
+  exists: boolean;
+  config: Partial<JobConfig>;
+  created_at: string;
+  recent: { file_name: string; job_id: string | null; at: string | null; error?: string | null }[];
+}
+
 export interface CreatorPack {
   language: string;
   titles: string[];
