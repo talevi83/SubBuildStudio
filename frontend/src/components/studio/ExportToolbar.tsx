@@ -11,7 +11,9 @@ import { TARGET_LANGUAGES } from '../ingest/languages';
 import { useT } from '../../i18n';
 import { GlossaryDialog } from './GlossaryDialog';
 import { EmbedVideoDialog } from './EmbedVideoDialog';
-import { AlertTriangle, ChevronDown, Download, Film, FileText, FolderDown, Languages, LayoutTemplate, Loader2, RotateCw, ScrollText, Users } from 'lucide-react';
+import { LanguageCopiesDialog } from './LanguageCopiesDialog';
+import { CreatorPackDialog } from './CreatorPackDialog';
+import { AlertTriangle, BookmarkPlus, Sparkles, ChevronDown, Download, Film, FileText, FolderDown, Languages, LayoutTemplate, Loader2, RotateCw, ScrollText, Users } from 'lucide-react';
 
 export const ExportToolbar: React.FC = () => {
   const activeJob = useJobStore((s) => s.activeJob);
@@ -36,6 +38,10 @@ export const ExportToolbar: React.FC = () => {
   const [targetLanguage, setTargetLanguage] = useState<string | null>(null);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [embedOpen, setEmbedOpen] = useState(false);
+  const [copiesOpen, setCopiesOpen] = useState(false);
+  const [savingMemory, setSavingMemory] = useState(false);
+  const [creatorOpen, setCreatorOpen] = useState(false);
+  const translateIntoLanguages = useJobStore((s) => s.translateIntoLanguages);
   const [moreExportsOpen, setMoreExportsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveNote, setSaveNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -91,6 +97,19 @@ export const ExportToolbar: React.FC = () => {
   const showSaveNote = (ok: boolean, text: string) => {
     setSaveNote({ ok, text });
     setTimeout(() => setSaveNote((cur) => (cur?.text === text ? null : cur)), ok ? 6000 : 9000);
+  };
+
+  const saveToMemory = async () => {
+    setSavingMemory(true);
+    try {
+      await flushPendingEdits();
+      const { saved } = await api.saveToTranslationMemory(activeJob.id);
+      showSaveNote(true, t('memory.savedProject', { count: saved }));
+    } catch (e) {
+      showSaveNote(false, e instanceof Error ? e.message : String(e));
+    } finally {
+      setSavingMemory(false);
+    }
   };
 
   const saveNextToVideo = async () => {
@@ -159,6 +178,28 @@ export const ExportToolbar: React.FC = () => {
           <Languages className="w-3.5 h-3.5" />
           {hasTranslation ? t('toolbar.retranslateAll') : t('toolbar.translate')}
         </button>
+        {hasTranslation && (
+          <button
+            onClick={() => void saveToMemory()}
+            disabled={busy || savingMemory}
+            title={t('memory.saveProjectTitle')}
+            data-testid="save-to-memory"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+          >
+            {savingMemory ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookmarkPlus className="w-3.5 h-3.5 text-emerald-400" />}
+            {t('memory.saveProject')}
+          </button>
+        )}
+        <button
+          onClick={() => setCopiesOpen(true)}
+          disabled={busy || !hasSegments || !canTranslate}
+          title={canTranslate ? t('languageCopies.buttonTitle') : t('toolbar.needsKey')}
+          data-testid="open-language-copies"
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+        >
+          <Languages className="w-3.5 h-3.5 text-indigo-400" />
+          {t('languageCopies.button')}
+        </button>
         <button
           onClick={() => setGlossaryOpen(true)}
           disabled={busy || !hasSegments}
@@ -220,6 +261,26 @@ export const ExportToolbar: React.FC = () => {
             setGlossaryOpen(false);
             if (thenTranslate) retranslate({ only_failed: false, target_language: target });
           }}
+        />
+      )}
+
+      {creatorOpen && (
+        <CreatorPackDialog
+          jobId={activeJob.id}
+          hasTranslation={hasTranslation}
+          targetLanguage={activeJob.target_language}
+          onClose={() => setCreatorOpen(false)}
+          onSeek={(seconds) => seekTo(seconds, true)}
+          onDownload={(url) => void downloadFile(url)}
+        />
+      )}
+
+      {copiesOpen && (
+        <LanguageCopiesDialog
+          fileName={activeJob.file_name}
+          targetLanguage={activeJob.enable_translation ? activeJob.target_language : null}
+          onCancel={() => setCopiesOpen(false)}
+          onSubmit={translateIntoLanguages}
         />
       )}
 
@@ -313,6 +374,16 @@ export const ExportToolbar: React.FC = () => {
           </button>
         )}
         <button
+          onClick={() => void flushPendingEdits().then(() => setCreatorOpen(true))}
+          disabled={!hasSegments || busy}
+          title={t('creator.buttonTitle')}
+          data-testid="open-creator-pack"
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed"
+        >
+          <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+          {t('creator.button')}
+        </button>
+        <button
           onClick={() => void flushPendingEdits().then(() => setEmbedOpen(true))}
           disabled={!hasSegments || busy}
           title={t('embed.buttonTitle')}
@@ -387,6 +458,20 @@ export const ExportToolbar: React.FC = () => {
               >
                 <FileText className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                 <span className="truncate">{t('toolbar.exportAss')}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="export-project"
+                onClick={() => {
+                  setMoreExportsOpen(false);
+                  void downloadFile(api.getProjectExportUrl(activeJob.id));
+                }}
+                disabled={busy}
+                title={t('project.exportTitle')}
+                className="w-full text-start px-2.5 py-1.5 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 cursor-pointer flex items-center gap-2 disabled:opacity-40"
+              >
+                <FolderDown className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="truncate">{t('project.export')}</span>
               </button>
               <button
                 type="button"

@@ -145,6 +145,14 @@ def format_glossary(glossary: Optional[Dict[str, Any]]) -> str:
             lines.append(f"- {t.get('source')} → {t.get('translation')}{note}")
     if glossary.get("register_notes"):
         lines.append(f"Register: {glossary['register_notes']}")
+    memory = glossary.get("memory") or []
+    if memory:
+        lines.append(
+            "Approved translations of identical lines from earlier projects (translation memory): reuse this "
+            "wording for the same line, adapting only gender / number if this scene needs a different form:"
+        )
+        for m in memory:
+            lines.append(f'- "{m.get("source")}" → "{m.get("target")}"')
     return "\n".join(lines) + "\n"
 
 

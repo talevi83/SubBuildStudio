@@ -116,11 +116,20 @@ class ParsedSubtitlesResponse(BaseModel):
 class JobCreate(JobConfig):
     video_path: str
     file_name: Optional[str] = None
+    # More target languages: when this project's run ends, a translated copy is made per language
+    extra_target_languages: List[str] = Field(default_factory=list, max_length=8)
     # "Sync existing subtitles": the parsed file (POST /api/media/parse-subtitles) instead of transcribing
     sync_cues: Optional[List[SyncCue]] = None
     sync_file_name: Optional[str] = None
     sync_language: Optional[str] = None
     sync_use_gemini: bool = True
+
+
+class TranslateCopiesRequest(RequestModel):
+    """Translate a finished project into more languages: one new project per language."""
+    target_languages: List[str] = Field(min_length=1, max_length=8)
+    gemini_model: Optional[str] = None
+    thinking: Optional[str] = None
 
 
 class RetranslateRequest(RequestModel):
@@ -372,6 +381,8 @@ class JobResponse(BaseModel):
     file_name: str
     file_size: Optional[int] = None
     is_upload: bool = False
+    # Whether the video is on disk (single-project responses only; None in the project list)
+    video_available: Optional[bool] = None
     status: JobStatus
     current_stage: Optional[str] = None
     progress_percent: float = 0.0

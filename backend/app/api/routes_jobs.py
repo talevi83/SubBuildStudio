@@ -17,6 +17,8 @@ from app.core.glossary_profiles import clean_name, save_profile
 from app.core.housekeeping import delete_upload_if_unused, is_in_uploads
 from app.core.user_settings import load_settings
 from app.api.routes_media import reject_network_path, validate_media_path
+from app.core.language_copies import create_language_copies, normalize_languages, translate_copies
+from app.core import translation_memory
 from app.models.db_models import Job, JobStatus, SubtitleSegmentRecord
 from app.models.schemas import (
     AddresseeSchema,
@@ -27,6 +29,7 @@ from app.models.schemas import (
     GlossaryUpdate,
     JobCreate,
     JobResponse,
+    TranslateCopiesRequest,
     JobSettingsUpdate,
     DetectSpeakersRequest,
     DetectSpeakersResponse,
@@ -222,9 +225,16 @@ def _job_to_response(
         if segment_count == 0:
             segment_count = len(PipelineOrchestrator.get_live_segments(job.id))
 
+    video_available: Optional[bool] = None
+    if include_segments:
+        try:
+            video_available = bool(job.video_path) and Path(job.video_path).is_file()
+        except OSError:
+            video_available = False
     return JobResponse(
         id=job.id,
         video_path=job.video_path,
+        video_available=video_available,
         file_name=job.file_name,
         file_size=job.file_size,
         is_upload=job.is_upload,
@@ -357,6 +367,10 @@ async def create_job(req: JobCreate, session: Session = Depends(get_session)):
 
     if (req.onscreen_position or "").strip() and req.onscreen_position.strip() not in _VALID_ONSCREEN_POSITIONS:
         raise HTTPException(status_code=400, detail=f"Unknown onscreen_position: {req.onscreen_position}")
+    try:
+        extra_languages = normalize_languages(req.extra_target_languages, exclude=req.target_language)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
     job_id = f"job_{uuid.uuid4().hex[:10]}"
     resolved = path.resolve()
@@ -430,6 +444,8 @@ async def create_job(req: JobCreate, session: Session = Depends(get_session)):
             "language": req.sync_language,
             "use_gemini": req.sync_use_gemini,
         }, ensure_ascii=False)
+    elif new_job.enable_translation and extra_languages:
+        new_job.extra_languages_json = json.dumps(extra_languages, ensure_ascii=False)
 
     session.add(new_job)
     session.commit()
@@ -658,6 +674,45 @@ async def retranslate_job(job_id: str, req: RetranslateRequest, session: Session
     )
     spawn_background(orchestrator.run())
     return _job_to_response(job)
+
+
+@router.post("/{job_id}/translation-memory")
+async def approve_into_translation_memory(job_id: str):
+    """Approve a whole project: its translated lines become references for later projects."""
+    try:
+        count = await asyncio.to_thread(translation_memory.remember_project, job_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"saved": count}
+
+
+@router.post("/{job_id}/translate-copies", response_model=List[JobResponse])
+async def translate_into_more_languages(job_id: str, req: TranslateCopiesRequest, session: Session = Depends(get_session)):
+    """Translate a finished project into more languages: a new project per language, sharing this
+    one's transcription and timing, translated one after another in the background."""
+    thinking = _valid_thinking(req.thinking)
+    if req.gemini_model:
+        _validate_gemini_model(req.gemini_model)
+    job = _get_job_or_404(session, job_id)
+    try:
+        languages = normalize_languages(req.target_languages, exclude=job.target_language if job.enable_translation else None)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not languages:
+        raise HTTPException(status_code=400, detail="Pick at least one language other than this project's")
+    try:
+        ids = await asyncio.to_thread(create_language_copies, job_id, languages)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    spawn_background(translate_copies(ids, model=req.gemini_model, thinking=thinking))
+    session.expire_all()
+    return [_job_to_response(session.get(Job, i)) for i in ids]
 
 
 _RERUN_INITIAL_STATUS = {
@@ -1241,6 +1296,7 @@ def update_segment(
         # Text can be fixed while a translation runs; times can't (they reorder the lines)
         _require_not_running(job, "change times")
     recording = _history_begin(session, job)
+    translation_before = seg.translated_text
 
     _apply_segment_patch(seg, patch)
     session.add(seg)
@@ -1262,6 +1318,8 @@ def update_segment(
         coalesce_key=None if timing_only else f"text:{seg.id}:{','.join(fields)}",
     )
     session.refresh(seg)
+    if patch.translated_text is not None and seg.translated_text != translation_before:
+        translation_memory.remember_edit(job, seg.original_text, seg.translated_text)  # a human-approved line
     return _segment_to_schema(seg)
 
 
@@ -1291,6 +1349,7 @@ def update_segments_bulk(
     if times_changed:
         _require_not_running(job, "change times")
     recording = _history_begin(session, job)
+    translations_before = {p.id: rows[p.id].translated_text for p in patches}
     for p in patches:
         _apply_segment_patch(rows[p.id], p)
         session.add(rows[p.id])
@@ -1300,6 +1359,14 @@ def update_segments_bulk(
         _renumber(session, job_id)
     session.commit()
     _history_record(session, job, recording, "bulk_edit", {"count": len(patches)})
+    changed = [rows[p.id] for p in patches
+               if p.translated_text is not None and rows[p.id].translated_text != translations_before[p.id]]
+    if changed and job.enable_translation and translation_memory.is_enabled():
+        try:
+            translation_memory.remember_pairs(job.effective_source_language, job.target_language,
+                                              [(r.original_text, r.translated_text) for r in changed], job.id)
+        except Exception as exc:  # the edits are saved; the memory is a bonus
+            logger.warning(f"Could not add edits to the translation memory: {exc}")
     return [_segment_to_schema(session.get(SubtitleSegmentRecord, i)) for i in ids]
 
 

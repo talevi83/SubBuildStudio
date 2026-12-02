@@ -11,13 +11,15 @@ import {
 } from '../settings/labels';
 import { useT, formatUsd } from '../../i18n';
 import { isActiveStatus } from '../../types';
-import { Film, PlusCircle, Cpu, Trash2, CheckCircle2, AlertCircle, Loader2, Settings, HelpCircle, X, Clock, Ban } from 'lucide-react';
+import { languageCode } from '../ingest/languages';
+import { Film, PlusCircle, Cpu, Trash2, CheckCircle2, AlertCircle, Loader2, Settings, HelpCircle, X, Clock, Ban, FolderInput } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
   const jobs = useJobStore((s) => s.jobs);
   const activeJob = useJobStore((s) => s.activeJob);
   const systemInfo = useJobStore((s) => s.systemInfo);
   const fetchJobs = useJobStore((s) => s.fetchJobs);
+  const importProject = useJobStore((s) => s.importProject);
   const fetchSystemInfo = useJobStore((s) => s.fetchSystemInfo);
   const selectJob = useJobStore((s) => s.selectJob);
   const clearActiveJob = useJobStore((s) => s.clearActiveJob);
@@ -132,6 +134,12 @@ export const Sidebar: React.FC = () => {
     return () => clearInterval(timer);
   }, [hasBackgroundWork, fetchJobs]);
 
+  // Projects can also start on their own (a watch folder, extra languages): look now and then
+  useEffect(() => {
+    const timer = setInterval(fetchJobs, 15000);
+    return () => clearInterval(timer);
+  }, [fetchJobs]);
+
   const activeQueueJobs = jobs.filter((j) => isActiveStatus(j.status));
   const queuedJobs = activeQueueJobs.filter((j) => j.status === 'QUEUED' || j.status === 'IDLE');
   const runningJobs = activeQueueJobs.filter((j) => j.status !== 'QUEUED' && j.status !== 'IDLE');
@@ -205,6 +213,26 @@ export const Sidebar: React.FC = () => {
           <PlusCircle className="w-4 h-4" />
           <span>{t('sidebar.newProject')}</span>
         </button>
+        <label
+          className="mt-1.5 w-full flex items-center justify-center gap-1.5 py-1.5 px-4 rounded-lg text-[11px] text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 cursor-pointer transition-colors"
+          title={t('project.importTitle')}
+        >
+          <FolderInput className="w-3.5 h-3.5" />
+          <span>{t('project.import')}</span>
+          <input
+            type="file"
+            accept=".subbuild"
+            className="hidden"
+            data-testid="import-project"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file) return;
+              setView('studio');
+              void importProject(file);
+            }}
+          />
+        </label>
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1.5">
@@ -350,6 +378,15 @@ export const Sidebar: React.FC = () => {
                   <span className="text-xs font-medium text-zinc-200 truncate flex-1" dir="auto">
                     {job.file_name}
                   </span>
+                  {job.enable_translation && languageCode(job.target_language) && (
+                    <span
+                      className="flex-shrink-0 px-1 rounded bg-sunken border border-line text-[9px] font-mono font-semibold text-zinc-400 uppercase"
+                      title={job.target_language}
+                      data-testid={`sidebar-lang-${job.id}`}
+                    >
+                      {languageCode(job.target_language)}
+                    </span>
+                  )}
                   {isProcessing && (
                     <button
                       type="button"

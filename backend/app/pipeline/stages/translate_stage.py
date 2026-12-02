@@ -656,6 +656,8 @@ class TranslateStage(PipelineStage):
                 elif stored is not None:
                     seg_obj.addressee = stored.get("addressee")  # not re-translated now: its record stands
 
+            translation_glossary = _with_translation_memory(ctx, to_translate)
+
             if on_progress:
                 await on_progress(10.0, None, None, f"Translating {len(to_translate)} segments to {target_lang}...", None)
 
@@ -672,7 +674,7 @@ class TranslateStage(PipelineStage):
                     context_notes=effective_notes,
                     apply_rtl=False,
                     on_batch_complete=_on_batch_complete,
-                    glossary=ctx.glossary,
+                    glossary=translation_glossary,
                     context_segments=spoken_context,
                     **hint_kw,
                 ))
@@ -683,7 +685,7 @@ class TranslateStage(PipelineStage):
                     context_notes=effective_notes,
                     apply_rtl=False,
                     on_batch_complete=_on_batch_complete,
-                    glossary=ctx.glossary,
+                    glossary=translation_glossary,
                     context_segments=all_segments,
                     **hint_kw,
                 ))
@@ -695,7 +697,7 @@ class TranslateStage(PipelineStage):
                     context_notes=effective_notes,
                     apply_rtl=False,  # stored clean; RTL marks are added at export time
                     on_batch_complete=_on_batch_complete,
-                    glossary=ctx.glossary,
+                    glossary=translation_glossary,
                     context_segments=all_segments,
                     **hint_kw,
                 ))
@@ -748,3 +750,27 @@ class TranslateStage(PipelineStage):
 
         if on_progress:
             await on_progress(100.0, None, None, f"Translation finished ({len(to_translate) - failed} ok, {failed} failed)", None)
+
+
+def _with_translation_memory(ctx: Any, segments: List[TranslatableSegment]) -> Optional[Dict[str, Any]]:
+    """The glossary handed to the translator, plus approved translations of these very lines from
+    earlier projects (app/core/translation_memory.py). The job's own glossary is not changed."""
+    try:
+        from app.core import translation_memory as tm
+
+        if not tm.is_enabled():
+            return ctx.glossary
+        memory = tm.lookup(
+            ctx.effective_source_language,
+            getattr(ctx, "target_language", None),
+            [s.original_text for s in segments],
+        )
+    except Exception as exc:  # the memory is a bonus: translate without it
+        logger.warning(f"Translation memory skipped: {exc}")
+        return ctx.glossary
+    if not memory:
+        return ctx.glossary
+    logger.info(f"Translation memory: {len(memory)} approved line(s) from earlier projects")
+    base = dict(ctx.glossary) if ctx.glossary else {"summary": "", "characters": [], "terms": []}
+    base["memory"] = memory
+    return base

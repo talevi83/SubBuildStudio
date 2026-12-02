@@ -18,6 +18,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 SUBTITLE_MAX_BYTES = 21 * 1024 * 1024        # 20 MB file + multipart overhead
+PROJECT_MAX_BYTES = 201 * 1024 * 1024        # a .subbuild project file (core/project_bundle.py) + overhead
 FREE_SPACE_MARGIN = 1024 * 1024 * 1024        # keep 1 GB free after an upload
 
 
@@ -38,7 +39,7 @@ class UploadLimitGuard:
             await self.app(scope, receive, send)
             return
         path = scope.get("path") or ""
-        if path not in ("/api/media/upload", "/api/media/parse-subtitles"):
+        if path not in ("/api/media/upload", "/api/media/parse-subtitles", "/api/projects/import"):
             await self.app(scope, receive, send)
             return
 
@@ -54,6 +55,10 @@ class UploadLimitGuard:
         if path == "/api/media/parse-subtitles":
             if length > SUBTITLE_MAX_BYTES:
                 await JSONResponse({"detail": "The subtitle file is too large (over 20 MB)."}, status_code=413)(scope, receive, send)
+                return
+        elif path == "/api/projects/import":
+            if length > PROJECT_MAX_BYTES:
+                await JSONResponse({"detail": "The project file is too large (over 200 MB)."}, status_code=413)(scope, receive, send)
                 return
         else:
             for folder in (Path(tempfile.gettempdir()), self.uploads_dir()):

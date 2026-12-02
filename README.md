@@ -125,6 +125,20 @@ SubBuild Studio is meant for video you have the right to work on: videos you mad
     - 4-step quick-start workflow overview (Media Ingest, Configuration, Live Monitoring, Review & Export).
     - Interactive FAQ accordion covering Whisper model choices, Comms Boost, Cost-Saver Mode, Hebrew gender rules, multi-provider AI models (Gemini, OpenAI, Anthropic, Ollama) and Google Flex mode, timing fixes, and video player codec compatibility.
 
+13. **🌍 Several Target Languages in One Run (`extra_target_languages`, `core/language_copies.py`):**
+    - "Also translate to" next to the target language, or **More languages** in the studio for a finished project: transcription, timing, speakers and on-screen work happen once; every extra language becomes its own project (own edits, history, exports - `Movie.ar.srt` beside `Movie.he.srt`), translated one language after another so several don't hit the provider's rate limit together.
+    - A series glossary keeps target-language spellings, so each language gets its own profile (`My Show (Arabic)`).
+
+14. **🧠 Translation Memory (`core/translation_memory.py`):** lines you correct by hand (and Replace All), or a whole project saved with **Save to memory**, are remembered per language pair. When a later project has the same line - an intro, an outro, a sponsor read - the approved wording is handed to the translator as a reference for that batch only, so a channel or series stays consistent. A reference, not a blind copy: gender and number still follow the scene. Raw AI translations are never stored. Settings → Models: on/off, size per language pair, clear.
+
+15. **✨ Creator Pack (`pipeline/creator_pack.py`):** one AI call turns the transcript into title ideas, a description ready for YouTube (chapters + hashtags) and the strongest 10-60 s moments for Shorts / Reels. Chapters are checked against YouTube's rules (first at 0:00, at least three, 10 s apart) and clips snap to whole subtitle lines; click a moment to preview it, copy any piece, or download it as Markdown.
+
+16. **📂 Watch Folders (`core/watch_folders.py`):** export or save a video into a watched folder and it is subtitled automatically with the Setup settings captured when the folder was added (save next to the video included). Files are taken only after they stop growing, each version once; the app's own output (`.subs.mkv`, `.burned.mp4`) is never picked up. Settings → System.
+
+17. **📦 Project Files (`.subbuild`, `core/project_bundle.py`):** the whole project - subtitles, edit history (undo keeps working), glossary, speakers, settings, creator pack - in one file, to move it to another computer or send it for review (**More formats → Project file**, **Open project file** in the sidebar). The video stays out; when it isn't at its original path a banner offers **Link video** (also handy after moving a file). Imported files are fully validated and never carry API keys.
+
+18. **🔔 Notifications & 🐞 Report a Problem:** a chime and a system notification (tray toast in the desktop app, browser notification otherwise) when a project finishes while you work elsewhere (Settings → System). **Report a problem** (Settings, or any error message) opens a GitHub issue filled in with your description plus version, system, GPU and the recent log - previewed before sending and scrubbed of API keys, tokens, e-mail addresses and your user name.
+
 ---
 
 ## 🎛️ Studio Quality, Timing & Gender Tools
@@ -159,10 +173,13 @@ Open **Settings** (bottom of the sidebar — its compact status badge tracks rea
 - **Local AI & Cost-Saver Mode + Interactive Cost Estimator (Row 3):**
   - **Local AI & Cost-Saver Mode Card (`cost_saver_mode`, off by default):** Pre-filters sampled frames locally using Pillow edge detection and 64-bit dHash (~75–80% Vision token savings), unloads Faster-Whisper from GPU VRAM after transcription, and auto-tags ambiguous pronouns via local Ollama (`qwen2.5:7b`). Includes live Ollama status, official download link, one-click daemon startup/pull (`POST /api/settings/ollama/setup`), and a collapsible details drawer with manual CLI instructions.
   - **Collapsible Cost Estimator:** Interactive per-step request, token, and USD calculator for any video length, updating live before saving (the Setup screen also displays the estimate for your loaded file).
+  - **Translation Memory card (`TranslationMemorySection`, Models tab):** on/off switch, how many approved lines are remembered per language pair (`GET /api/translation-memory`), and clearing one language or all of them.
   - **Zero Duplication with Setup (`PipelineConfig`):** Per-video formatting and content options (*Convert to metric*, *Remove SDH speaker names*, *Smart end-credits filter*, and default *On-screen OCR text position*) live exclusively in the post-video **Setup** screen (controlled by **Smart Workflow Presets**) rather than duplicating controls in Settings.
 - **Storage, Diagnostics, Updater & Feedback (Row 4):**
   - **Storage & Cleanup (`GET /api/storage`, `POST /api/storage/clean`):** Compact 2×3 category grid protecting source folders, active jobs, and `server.log`.
-  - **Diagnostics, Auto-Updater & Feedback:** *Download server log* (`storage/logs/server.log`), **Software Version & Updates** (shows installed version/commit, checks GitHub Release tags `vX.Y.Z` via `POST /api/system/update/check`, and applies release updates via `POST /api/system/update/apply` when no jobs are active), plus *Report a Bug* and *Request a Feature* links.
+  - **Notifications (`NotificationsSection`):** a system notification when a project finishes while the studio is in the background, and a short chime (higher when it succeeded, lower when it failed); both can be switched off and tried with *Test*. Kept per browser / desktop window (`localStorage`).
+  - **Watch Folders (`WatchFoldersSection`):** add a folder (native folder picker in the desktop window), pause or remove it, and see the latest files it handled - click one to open its project.
+  - **Diagnostics, Auto-Updater & Feedback:** *Download server log* (`storage/logs/server.log`), **Software Version & Updates** (shows installed version/commit, checks GitHub Release tags `vX.Y.Z` via `POST /api/system/update/check`, and applies release updates via `POST /api/system/update/apply` when no jobs are active), **Report a problem** (a dialog that opens a pre-filled GitHub issue - see *Key Features* 18) and a *Request a Feature* link.
 
 Pricing covers Google Gemini (paid tier + dated promotions in `backend/app/core/model_catalog.py`), OpenAI (including GPT-5.4 / GPT-6 tiers & image billing rules), Anthropic Claude, and `$0.00` local Ollama in `backend/app/core/provider_catalog.py`. Every job records exact tokens and cost per step in `Job.usage_json`.
 
@@ -187,10 +204,14 @@ SubBuild Studio/
 │   ├── requirements-optional.txt # Optional Demucs vocal isolation & WhisperX phoneme alignment packages
 │   ├── app/
 │   │   ├── main.py             # FastAPI app: CORS, trusted hosts, CSRF guard, routers, startup discovery, WebSocket
-│   │   ├── api/                # Routes: system (+ updater), media, jobs, export, settings (+ key vault), glossary profiles, storage
+│   │   ├── api/                # Routes: system (+ updater, diagnostics), media, jobs, export, settings (+ key vault), glossary profiles,
+│   │   │                       #   storage, history, creator (creator pack), projects (.subbuild export/import, relink),
+│   │   │                       #   translation_memory, watch (watch folders)
 │   │   ├── core/               # Config, SQLite DB, hardware/VRAM detection, WS manager, updater, model_catalog,
 │   │   │                       #   provider_keys, provider_catalog, model_discovery, user_settings, glossary_profiles,
-│   │   │                       #   job_logging, housekeeping, storage_cleanup, ollama_setup
+│   │   │                       #   job_logging, housekeeping, storage_cleanup, ollama_setup, language_copies (extra target
+│   │   │                       #   languages), translation_memory, watch_folders, project_bundle (.subbuild), diagnostics
+│   │   │                       #   (scrubbed problem-report details), secret_store (DPAPI), private_files
 │   │   ├── models/             # SQLModel tables & Pydantic schemas
 │   │   ├── pipeline/
 │   │   │   ├── orchestrator.py # Runs the stages: GPU queue, cancel, save-as-you-go, recovery after restart
@@ -216,6 +237,7 @@ SubBuild Studio/
 │   │   │   ├── speech_regions.py, retime.py   # Speech maps, "Re-check timing" and drag-to-reorder
 │   │   │   ├── foreign_speech.py              # Passages in other languages
 │   │   │   ├── speaker_detect.py, qa.py       # Gender detection from frames, quality check
+│   │   │   ├── creator_pack.py                # Titles, description, YouTube chapters, hashtags, Shorts moments
 │   │   │   └── context.py                     # Job context passed between stages
 │   │   ├── services/           # smart_audio_map.py (acoustic timeline scanner & selective window conditioner),
 │   │   │                       #   audio_isolation.py (Demucs / audio-separator vocal extraction & cache)
@@ -227,9 +249,10 @@ SubBuild Studio/
 │   ├── vite.config.ts          # Build & dev proxy to the backend
 │   └── src/
 │       ├── components/         # ingest/ (incl. GenrePresets), monitor/, studio/ (table/ = subtitle table hooks & toolbar), settings/ (ApiKeySection, SettingsScreen, labels), layout/
-│       ├── store/              # Zustand stores (jobs + WebSocket listener, settings, UI)
+│       ├── store/              # Zustand stores (jobs + WebSocket listener, settings, UI, notifications, problem report)
 │       ├── services/api.ts     # Typed REST client
-│       ├── hooks/              # Cost estimate
+│       ├── hooks/              # Cost estimate, job-finished alerts (chime + system notification)
+│       ├── utils/              # Desktop bridge, notifications, clipboard, issue-report link, creator-pack and watch-folder helpers
 │       ├── i18n/               # English & Hebrew UI strings
 │       ├── types/              # TypeScript data contracts
 │       └── __tests__/          # Vitest + React Testing Library component/store tests
@@ -245,7 +268,10 @@ SubBuild Studio/
     ├── audio/, vocals/, frames/# Temporary audio, conditioned/isolated vocals, and sampled frames
     ├── exports/                # Exported subtitle files
     ├── regions/                # Speech-map cache for "Re-check timing"
-    ├── glossaries/             # Series glossary profiles
+    ├── glossaries/             # Series glossary profiles (one per language: "My Show (Arabic)")
+    ├── translation_memory.json # Translation memory on/off (the remembered lines live in subbuild.db)
+    ├── watch_folders.json      # Watched folders and the settings each one uses
+    ├── watch_folders_seen.json # Files each folder already handled
     └── logs/                   # server.log + jobs/<job>.log
 ```
 
@@ -255,13 +281,17 @@ Interactive docs are at `http://localhost:8000/docs` while the server runs.
 
 | Area | Endpoints |
 |---|---|
-| System | `GET /api/system/info` (version, update status, hardware/VRAM, provider summaries, models), `GET /api/system/update/status`, `POST /api/system/update/check`, `POST /api/system/update/apply`, `GET /api/system/log` (server log) |
+| System | `GET /api/system/info` (version, update status, hardware/VRAM, provider summaries, models), `GET /api/system/update/status`, `POST /api/system/update/check`, `POST /api/system/update/apply`, `GET /api/system/log` (server log), `GET /api/system/diagnostics` (scrubbed details for a problem report) |
 | Media | `POST /api/media/probe-path`, `POST /api/media/upload`, `GET /api/media/upload/existing`, `GET /api/media/stream/{job_id}` (Range), `POST /api/media/parse-subtitles` (read a subtitle file to sync) |
-| Jobs | `POST/GET /api/jobs` (with `sync_cues` = a sync job), `GET/DELETE /api/jobs/{id}`, `DELETE /api/jobs` (clear all), `POST /api/jobs/bulk-delete`, `GET /api/jobs/{id}/waveform`, `PATCH /api/jobs/{id}/settings` (live onscreen position), `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/translate` |
+| Jobs | `POST/GET /api/jobs` (with `sync_cues` = a sync job, `extra_target_languages` = translated copies when it ends), `GET/DELETE /api/jobs/{id}`, `DELETE /api/jobs` (clear all), `POST /api/jobs/bulk-delete`, `GET /api/jobs/{id}/waveform`, `PATCH /api/jobs/{id}/settings` (live onscreen position), `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/translate`, `POST /api/jobs/{id}/translate-copies` (more languages), `POST /api/jobs/{id}/relink` (link the video on this computer) |
 | Editing | `POST /api/jobs/{id}/segments` (add a line), `DELETE /api/jobs/{id}/segments/{segment_id}` (delete a line), `DELETE /api/jobs/{id}/segments` (bulk delete lines), `PATCH /api/jobs/{id}/segments/{segment_id}`, `PATCH /api/jobs/{id}/segments` (bulk), `POST /api/jobs/{id}/segments/move`, `POST /api/jobs/{id}/retime` |
 | History | `GET /api/jobs/{id}/history`, `POST /api/jobs/{id}/history/undo`, `POST /api/jobs/{id}/history/redo`, `POST /api/jobs/{id}/history/{entry_id}/restore` |
 | Translation & Speakers | `PUT /api/jobs/{id}/glossary`, `POST /api/jobs/{id}/diarize`, `POST /api/jobs/{id}/match-speakers`, `PUT /api/jobs/{id}/speakers`, `POST /api/jobs/{id}/speakers/merge`, `POST /api/jobs/{id}/detect-speakers`, `GET /api/jobs/{id}/qa`, `GET /api/glossary-profiles` |
-| Export | `GET /api/jobs/{id}/export/srt`, `GET /api/jobs/{id}/export/vtt`, `GET /api/jobs/{id}/export/log`, `POST /api/jobs/{id}/export/save-next-to-video` |
+| Export | `GET /api/jobs/{id}/export/srt`, `GET /api/jobs/{id}/export/vtt`, `GET /api/jobs/{id}/export/log`, `POST /api/jobs/{id}/export/save-next-to-video`, `GET /api/jobs/{id}/export/project` (`.subbuild`), `GET /api/jobs/{id}/export/creator-pack` (Markdown) |
+| Projects | `POST /api/projects/import` (open a `.subbuild` file, optional `video_path`) |
+| Creator pack | `GET/POST /api/jobs/{id}/creator-pack` |
+| Translation memory | `GET /api/translation-memory`, `PUT /api/translation-memory/settings`, `DELETE /api/translation-memory` (`?target_language=`), `POST /api/jobs/{id}/translation-memory` (save a whole project) |
+| Watch folders | `GET/POST /api/watch-folders`, `PATCH/DELETE /api/watch-folders/{id}` |
 | Settings | `GET/PUT /api/settings`, `GET/PUT /api/settings/api-key`, `GET/POST /api/settings/keys`, `PUT/DELETE /api/settings/keys/{key_id}`, `POST /api/settings/providers/refresh`, `POST /api/settings/estimate`, `POST /api/settings/check`, `GET /api/settings/ollama/status`, `POST /api/settings/ollama/setup` |
 | Storage | `GET /api/storage`, `POST /api/storage/clean` |
 | Live | `WS /ws/jobs/{job_id}` |
@@ -456,6 +486,7 @@ SubBuild Studio runs directly from the Git repository via `run.bat` (Windows) or
 - Run via `run.bat` (or `./run.sh --window`, or `backend\.venv\Scripts\python.exe packaging\launcher.py`): opens a dedicated `pywebview` window with a loading screen while Uvicorn boots and adds a system tray icon. Launching a second instance brings the existing window to focus (`POST /api/desktop/show`).
 - **The window** remembers its size, uses native file pickers/drag-drop paths without temp copies, asks before overwriting or closing while a job is active (*Yes* quits cleanly, *No* keeps running in tray, *Cancel* returns), and supports full-screen video playback.
 - **Tray menu** (right-click): *Open SubBuild Studio*, *Open in browser*, *Open data folder*, *Edit settings (.env)*, *Server log*, *Restart server*, and *Quit*.
+- **Notifications through the tray:** the page asks the launcher (`DesktopApi.notify`) to show a Windows toast / macOS or Linux desktop notification when a project finishes while the window is in the background; in a regular browser the browser's own Notification API is used instead. `DesktopApi.pick_folder` opens the native folder picker for watch folders.
 - **CLI flags & environment fallbacks:** `--browser` (`SUBBUILD_UI=browser`) or missing WebView2 opens in your default browser; `--no-tray` runs a console server; `--no-browser` starts headless.
 - **Data folder & legacy upgrade:** `run.bat` sets `SUBBUILD_HOME=backend` for the developer layout; standalone runs use `data/` beside the app or `%LOCALAPPDATA%\SubBuild Studio` (`%LOCALAPPDATA%\SubForge Studio` and `subforge.db` are migrated automatically on first start). If present, `packaging/ffmpeg` is automatically prepended to `PATH`.
 - Startup errors appear in a message box and write details to `launcher.log` / `storage\logs\server.log`. To change the app icon, edit and run `packaging/make_icon.py`.
@@ -470,19 +501,19 @@ SubBuild Studio uses a **Multi-Layer Hybrid Test Pyramid** combining fast in-pro
 flowchart TD
     E2E["Black-Box UI E2E — Java 21 + Selenium 4 POM (18 tests)"]
     BAPI["Black-Box API & Security — Java 21 + RestAssured (35 tests)"]
-    FE["Frontend UI & Store — Vitest + RTL (87 tests) + oxlint + tsc"]
+    FE["Frontend UI & Store — Vitest + RTL (122 tests) + oxlint + tsc"]
     PIPE["Backend API, Pipeline & Security — Pytest (462 tests)"]
     UNIT["Pure Unit & Domain Rules — Pytest (358 tests)"]
     E2E --> BAPI --> FE --> PIPE --> UNIT
 ```
 
-### 1. Backend Pytest Suite (`backend/tests/`, 851 tests)
+### 1. Backend Pytest Suite (`backend/tests/`, 904 tests)
 Tests are organized into explicit architectural layers with shared builders/fakes (`tests/fixtures/`) and registered markers in `backend/pytest.ini`:
 
 ```powershell
 cd backend
 
-# Run the full suite (851 tests)
+# Run the full suite (904 tests)
 .\.venv\Scripts\python.exe -m pytest -q
 
 # Run by architectural layer or execution tag
@@ -498,11 +529,11 @@ cd backend
 - **`tests/pipeline/`**: Gender in translation on a real two-speaker video (`tests/fixtures/media/conversation_2_genders.mp4` + its script in `conversation_2_genders.json`: voice pitch, diarization, who is spoken to, and the 2nd-person re-check; the diarization test runs when the speaker model is cached in `backend/storage/models`), end-to-end pipeline on generated FFmpeg clips, Whisper threading/OOM fallback/cancellation, Gemini/LLM batching/retries/Flex tier cooldown & single-attempt re-probe (`test_flex.py`), FinOps dHash pre-filtering & Ollama local pre-tagging, OCR & tactical comms boost, foreign speech, sync alignment/burned-in detection, gap recovery, word snapping, video embedding, and per-job logging.
 - **`tests/security/`**: Per-launch session token (`X-SubBuild-Token` & HttpOnly cookie) and UNC path refusal, CSRF Origin/Fetch-Metadata & Host validation, anti-framing/CSP security headers, FFmpeg `-protocol_whitelist file` & AST audit, and `Content-Length` upload limits.
 
-### 2. Frontend Checks & Tests (`frontend/`, 87 tests across 17 test files)
+### 2. Frontend Checks & Tests (`frontend/`, 122 tests across 24 test files)
 ```powershell
 cd frontend
 npm run lint    # oxlint
-npm test        # Vitest + React Testing Library (87 tests)
+npm test        # Vitest + React Testing Library (122 tests)
 npm run build   # tsc -b + vitest run + vite build
 ```
 
@@ -531,7 +562,7 @@ mvn test -Pregression "-Dsubbuild.headless=true"
 - **Branch flow (`feature/*` → `main`):** Work is developed on feature/fix branches and merged into **`main`** via Pull Request after passing automated verification (GitHub Actions + Jenkins: pytest, frontend checks, Java RestAssured/Selenium).
 - **Self-Hosted Jenkins CI (Raspberry Pi 4 8GB, Linux `aarch64`):** Configured via [`Jenkinsfile`](Jenkinsfile) and triggered automatically on pushes and PRs to `main` via **GitHub Webhook** (plus manual parameterized runs with `JAVA_PROFILE=regression|smoke`, `RUN_BACKEND_PYTEST`, and `RUN_FRONTEND_CHECKS`).
   1. **Preflight Check:** Verifies `python3`, `node`, `npm`, `java`, `mvn`, `ffmpeg`, and `chromium`/`chromedriver`.
-  2. **Backend Pytest (`851` tests):** Provisions `backend/.venv` (filtering out `nvidia-*` CUDA packages, cached by `requirements.txt` SHA-256) and emits JUnit XML.
+  2. **Backend Pytest (`904` tests):** Provisions `backend/.venv` (filtering out `nvidia-*` CUDA packages, cached by `requirements.txt` SHA-256) and emits JUnit XML.
   3. **Frontend Checks & Build (`85` Vitest + Vite `dist`):** Runs `npm ci`, `oxlint`, `tsc -b`, `vitest run`, and `vite build` so `backend/app/main.py` serves `frontend/dist` for Selenium tests.
   4. **Java Black-Box QA (`53` regression / `9` smoke):** Executes `mvn -B clean test -P"${JAVA_PROFILE}" -Dsubbuild.headless=true -Dsubbuild.timeoutSeconds=30`, then publishes unified JUnit results and archives `ExtentReports` HTML + failure screenshots.
 - **Cross-Platform Driver & Headless Resolution (`TestConfig` + `DriverFactory`):** Auto-enables `--headless=new` in `CI`/`JENKINS_URL`/`GITHUB_ACTIONS` or display-less Linux environments; preserves Selenium Manager on Windows and GitHub Actions (`ubuntu-latest` `x86_64`), and automatically falls back to OS-packaged `/usr/bin/chromium` + `/usr/bin/chromedriver` on Linux ARM64 (`aarch64`).

@@ -56,10 +56,18 @@ const DEFAULT_CONFIG: JobConfig = {
   auto_save_srt: false,
   enable_translation: true,
   target_language: 'Hebrew',
+  extra_target_languages: [],
   gemini_api_key_override: '',
   initial_prompt: '',
   context_notes: '',
 };
+
+/** Extra languages are sent only when the project is translated, and never its own target again. */
+function extraLanguagesToSend(config: JobConfig): string[] {
+  if (!config.enable_translation) return [];
+  const own = (config.target_language || '').toLowerCase();
+  return (config.extra_target_languages || []).filter((l) => l.toLowerCase() !== own);
+}
 
 /** Remembered pipeline settings (never the API key). Storage can be unavailable — fail soft. */
 function loadSavedConfig(): Partial<JobConfig> {
@@ -221,6 +229,12 @@ interface JobState {
   cancelJobById: (jobId: string) => Promise<void>;
   cancelAllActiveJobs: () => Promise<void>;
   retranslateActiveJob: (options: RetranslateOptions) => Promise<void>;
+  /** Open a .subbuild project file as a new project (and show it) */
+  importProject: (file: File) => Promise<Job | null>;
+  /** Link the open project to its video on this computer; true when it worked */
+  relinkActiveVideo: (videoPath: string) => Promise<boolean>;
+  /** Translated copies of the open project, one per language; true when they started */
+  translateIntoLanguages: (languages: string[]) => Promise<boolean>;
   waveformRange: WaveformRange | null;
   setWaveformRange: (range: WaveformRange | null) => void;
   rerunStageDialog: { stage?: RerunStageName; useRange?: boolean } | null;
@@ -443,6 +457,10 @@ export const useJobStore = create<JobState>((set, get) => {
         get().fetchJobs();
         // A retranslation becomes a history step as the run ends (a failed run records it just after)
         scheduleHistoryRefresh(800);
+        break;
+      }
+      case 'LANGUAGE_COPIES_CREATED': {
+        get().fetchJobs(); // the new language projects show up in the sidebar
         break;
       }
     }
@@ -883,6 +901,7 @@ export const useJobStore = create<JobState>((set, get) => {
           for (const target of targets) {
             const job = await api.createJob({
               ...pipelineConfig,
+              extra_target_languages: extraLanguagesToSend(pipelineConfig),
               gemini_api_key_override: pipelineConfig.gemini_api_key_override || undefined,
               auto_save_srt: !target.is_upload && Boolean(pipelineConfig.auto_save_srt),
               video_path: target.file_path,
@@ -924,6 +943,7 @@ export const useJobStore = create<JobState>((set, get) => {
         set({ isLoading: true, error: null });
         const newJob = await api.createJob({
           ...pipelineConfig,
+          extra_target_languages: syncing ? [] : extraLanguagesToSend(pipelineConfig),
           gemini_api_key_override: pipelineConfig.gemini_api_key_override || undefined,
           auto_save_srt: !target.is_upload && Boolean(pipelineConfig.auto_save_srt),
           video_path: target.file_path,
@@ -1017,6 +1037,51 @@ export const useJobStore = create<JobState>((set, get) => {
         get().connectWebSocket(activeJob.id);
       } catch (e: any) {
         set({ error: e.message });
+      }
+    },
+
+    importProject: async (file) => {
+      try {
+        set({ error: null, isLoading: true });
+        const job = await api.importProject(file);
+        set((state) => ({
+          jobs: [job, ...state.jobs.filter((j) => j.id !== job.id)],
+          isLoading: false,
+        }));
+        await get().selectJob(job.id);
+        return job;
+      } catch (e: any) {
+        set({ error: e.message, isLoading: false });
+        return null;
+      }
+    },
+
+    relinkActiveVideo: async (videoPath) => {
+      const { activeJob } = get();
+      if (!activeJob) return false;
+      try {
+        set({ error: null });
+        const job = await api.relinkVideo(activeJob.id, videoPath);
+        patchActiveJob({ video_path: job.video_path, video_available: job.video_available, file_size: job.file_size, is_upload: job.is_upload });
+        return true;
+      } catch (e: any) {
+        set({ error: e.message });
+        return false;
+      }
+    },
+
+    translateIntoLanguages: async (languages) => {
+      const { activeJob } = get();
+      if (!activeJob || languages.length === 0) return false;
+      try {
+        set({ error: null });
+        await flushAllPendingEdits();
+        const copies = await api.translateCopies(activeJob.id, languages);
+        set((state) => ({ jobs: [...copies, ...state.jobs.filter((j) => !copies.some((c) => c.id === j.id))] }));
+        return true;
+      } catch (e: any) {
+        set({ error: e.message });
+        return false;
       }
     },
 

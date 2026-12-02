@@ -54,3 +54,7 @@ export function isSameExplicitLanguage(source?: string | null, target?: string |
   const tgt = languageCode(target);
   return Boolean(src && tgt && src === tgt);
 }
+
+/** The picked extra languages without the project's own target (it can change after picking). */
+export const extraLanguagesFor = (picked: string[] | undefined, target: string | null | undefined): string[] =>
+  (picked || []).filter((l) => l.toLowerCase() !== (target || '').toLowerCase());

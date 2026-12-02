@@ -8,6 +8,8 @@ import { ConfirmDialog } from './components/common/ConfirmDialog';
 import { ShortcutsDialog } from './components/common/ShortcutsDialog';
 import { UpdateAvailableDialog } from './components/common/UpdateAvailableDialog';
 import { GpuLibsDialog } from './components/common/GpuLibsDialog';
+import { ReportProblemDialog } from './components/common/ReportProblemDialog';
+import { useReportStore } from './store/useReportStore';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { MediaDropzone } from './components/ingest/MediaDropzone';
@@ -19,9 +21,11 @@ import { LivePipelineBar } from './components/monitor/LivePipelineBar';
 import { VideoSyncPlayer } from './components/studio/VideoSyncPlayer';
 import { SubtitleTable } from './components/studio/SubtitleTable';
 import { ExportToolbar } from './components/studio/ExportToolbar';
+import { MissingVideoBanner } from './components/studio/MissingVideoBanner';
 import { SettingsScreen } from './components/settings/SettingsScreen';
 import { HelpSection } from './components/settings/HelpSection';
 import { FirstRunApiKeyModal } from './components/settings/ApiKeySection';
+import { useJobFinishedAlerts } from './hooks/useJobFinishedAlerts';
 
 const MAX_ERRORS = 4;
 const NOTICE_MS = 8000;
@@ -59,6 +63,14 @@ export const ErrorToast: React.FC = () => {
           className="relative p-3 pe-8 rounded-lg bg-rose-950/90 border border-rose-500/40 text-rose-200 text-xs shadow-xl whitespace-pre-line"
         >
           {localizeError(message, t)}
+          <button
+            type="button"
+            onClick={() => useReportStore.getState().openReport(message)}
+            className="block mt-1.5 text-[11px] text-rose-300/80 hover:text-rose-100 underline cursor-pointer"
+            data-testid="error-report"
+          >
+            {t('report.fromError')}
+          </button>
           <button
             onClick={() => dismiss(i)}
             className="absolute top-2 end-2 text-rose-300 hover:text-rose-200 cursor-pointer"
@@ -128,6 +140,7 @@ export const App: React.FC = () => {
   const theme = useUiStore((s) => s.theme);
   const loadSettings = useSettingsStore((s) => s.load);
   const t = useT();
+  useJobFinishedAlerts();
 
   useEffect(() => {
     applyToDocument(language, theme);
@@ -180,6 +193,7 @@ export const App: React.FC = () => {
       <FirstRunApiKeyModal />
       <UpdateAvailableDialog />
       <GpuLibsDialog />
+      <ReportProblemDialog />
       <Sidebar />
 
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
@@ -196,9 +210,11 @@ export const App: React.FC = () => {
         ) : activeJob ? (
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
             <LivePipelineBar />
+            <MissingVideoBanner />
             <div className="flex-1 p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0 overflow-hidden">
               <div className="lg:col-span-5 h-full min-h-0">
-                <VideoSyncPlayer key={activeJob.id} />
+                {/* A relinked video is a new source: the player starts over */}
+                <VideoSyncPlayer key={`${activeJob.id}:${activeJob.video_path}`} />
               </div>
               <div className="lg:col-span-7 h-full min-h-0">
                 <SubtitleTable />

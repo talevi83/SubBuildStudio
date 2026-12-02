@@ -179,6 +179,82 @@ export const api = {
     return request(`${API_BASE}/jobs/${jobId}/cancel`, { method: 'POST' }, 'Failed to cancel job');
   },
 
+  getProjectExportUrl(jobId: string): string {
+    return `${API_BASE}/jobs/${jobId}/export/project`;
+  },
+
+  /** Open a .subbuild file as a new project */
+  importProject(file: File, videoPath?: string): Promise<Job> {
+    const form = new FormData();
+    form.append('file', file);
+    if (videoPath) form.append('video_path', videoPath);
+    return request(`${API_BASE}/projects/import`, { method: 'POST', body: form }, 'Could not open the project file');
+  },
+
+  /** Link a project to its video on this computer */
+  relinkVideo(jobId: string, videoPath: string): Promise<Job> {
+    return request(`${API_BASE}/jobs/${jobId}/relink`, json('POST', { video_path: videoPath }), 'Could not link the video');
+  },
+
+  listWatchFolders(): Promise<import('../types').WatchFolder[]> {
+    return request(`${API_BASE}/watch-folders`, undefined, 'Could not load the watch folders');
+  },
+
+  addWatchFolder(path: string, config: Partial<JobConfig>, processExisting: boolean): Promise<import('../types').WatchFolder[]> {
+    return request(
+      `${API_BASE}/watch-folders`,
+      json('POST', { path, config, process_existing: processExisting }),
+      'Could not add the folder'
+    );
+  },
+
+  updateWatchFolder(id: string, changes: { enabled?: boolean; config?: Partial<JobConfig> }): Promise<import('../types').WatchFolder[]> {
+    return request(`${API_BASE}/watch-folders/${id}`, json('PATCH', changes), 'Could not update the folder');
+  },
+
+  removeWatchFolder(id: string): Promise<import('../types').WatchFolder[]> {
+    return request(`${API_BASE}/watch-folders/${id}`, { method: 'DELETE' }, 'Could not remove the folder');
+  },
+
+  getCreatorPack(jobId: string): Promise<import('../types').CreatorPack | null> {
+    return request(`${API_BASE}/jobs/${jobId}/creator-pack`, undefined, 'Could not load the creator pack');
+  },
+
+  makeCreatorPack(jobId: string, options: { use_translated: boolean; notes?: string }): Promise<import('../types').CreatorPack> {
+    return request(`${API_BASE}/jobs/${jobId}/creator-pack`, json('POST', options), 'Could not write the creator pack');
+  },
+
+  getCreatorPackDownloadUrl(jobId: string): string {
+    return `${API_BASE}/jobs/${jobId}/export/creator-pack`;
+  },
+
+  translationMemoryStats(): Promise<import('../types').TranslationMemoryStats> {
+    return request(`${API_BASE}/translation-memory`, undefined, 'Could not read the translation memory');
+  },
+
+  setTranslationMemoryEnabled(enabled: boolean): Promise<import('../types').TranslationMemoryStats> {
+    return request(`${API_BASE}/translation-memory/settings`, json('PUT', { enabled }), 'Could not save the setting');
+  },
+
+  clearTranslationMemory(targetLanguage?: string): Promise<import('../types').TranslationMemoryStats> {
+    const query = targetLanguage ? `?${new URLSearchParams({ target_language: targetLanguage })}` : '';
+    return request(`${API_BASE}/translation-memory${query}`, { method: 'DELETE' }, 'Could not clear the translation memory');
+  },
+
+  /** Approve a whole project: its translated lines become references for later projects */
+  saveToTranslationMemory(jobId: string): Promise<{ saved: number }> {
+    return request(`${API_BASE}/jobs/${jobId}/translation-memory`, { method: 'POST' }, 'Could not save to the translation memory');
+  },
+
+  /** A new project per language, sharing this one's transcription; translated one after another */
+  translateCopies(jobId: string, targetLanguages: string[]): Promise<Job[]> {
+    return request(
+      `${API_BASE}/jobs/${jobId}/translate-copies`,
+      json('POST', { target_languages: targetLanguages }),
+      'Could not start the translations'
+    );
+  },
+
   retranslate(jobId: string, options: RetranslateOptions): Promise<Job> {
     return request(`${API_BASE}/jobs/${jobId}/translate`, json('POST', options), 'Failed to start translation');
   },
@@ -572,6 +648,11 @@ export const api = {
   },
 
   /** The backend's own log file. */
+  /** System facts and the end of the server log for a problem report (scrubbed of keys and names) */
+  getDiagnostics(): Promise<{ text: string }> {
+    return request(`${API_BASE}/system/diagnostics`, undefined, 'Could not read the technical details');
+  },
+
   getServerLogUrl(): string {
     return `${API_BASE}/system/log`;
   },

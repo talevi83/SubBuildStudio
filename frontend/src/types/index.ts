@@ -154,6 +154,8 @@ export interface Job {
   file_name: string;
   file_size?: number;
   is_upload?: boolean;
+  /** Whether the video is on this computer (single-project responses only) */
+  video_available?: boolean | null;
   status: JobStatus;
   current_stage?: string | null;
   progress_percent: number;
@@ -216,8 +218,11 @@ export interface WebSocketEventPayload {
     | 'BATCH_TRANSLATED'
     | 'JOB_COMPLETED'
     | 'JOB_FAILED'
-    | 'JOB_CANCELLED';
+    | 'JOB_CANCELLED'
+    /** The extra target languages of a finished project became new projects (their ids) */
+    | 'LANGUAGE_COPIES_CREATED';
   job_id: string;
+  job_ids?: string[];
   stage?: string;
   progress_percent: number;
   stage_progress_percent?: number | null;
@@ -375,6 +380,8 @@ export interface JobConfig {
   auto_save_srt?: boolean;
   enable_translation: boolean;
   target_language: string;
+  /** More target languages: when the run ends, a translated copy of the project per language */
+  extra_target_languages?: string[];
   gemini_api_key_override?: string;
   context_notes?: string;
   /** Series glossary shared between episodes (saved by name) */
@@ -530,6 +537,33 @@ export interface GeminiCallSettings {
   thinking: ThinkingLevel;
   /** Flex service tier: half price, slower, falls back to Standard when Google is busy */
   flex?: boolean;
+}
+
+export interface WatchFolder {
+  id: string;
+  path: string;
+  enabled: boolean;
+  exists: boolean;
+  config: Partial<JobConfig>;
+  created_at: string;
+  recent: { file_name: string; job_id: string | null; at: string | null; error?: string | null }[];
+}
+
+export interface CreatorPack {
+  language: string;
+  titles: string[];
+  description: string;
+  hashtags: string[];
+  chapters: { start: number; time: string; title: string }[];
+  shorts: { start: number; end: number; time: string; title: string; hook: string }[];
+  generated_at?: string;
+  from_translation: boolean;
+}
+
+export interface TranslationMemoryStats {
+  enabled: boolean;
+  total: number;
+  pairs: { source_lang: string; target_lang: string; count: number }[];
 }
 
 export interface AppSettings {

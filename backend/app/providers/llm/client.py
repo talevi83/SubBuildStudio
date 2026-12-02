@@ -34,6 +34,16 @@ class ProviderSpec:
     thinking: str = "default"
     flex: bool = False
 
+    @property
+    def is_local(self) -> bool:
+        """A local Ollama server: runs without an API key."""
+        if self.provider != "ollama":
+            return False
+        from urllib.parse import urlparse
+
+        host = (urlparse(self.base_url or OLLAMA_LOCAL_DEFAULT_URL).hostname or "").lower()
+        return host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost")
+
 
 @dataclass(frozen=True)
 class LLMResponse:

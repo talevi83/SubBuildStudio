@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, List
 from sqlalchemy import Column, LargeBinary
+from sqlalchemy import UniqueConstraint
 from sqlmodel import SQLModel, Field, Relationship
 
 
@@ -121,6 +122,10 @@ class Job(SQLModel, table=True):
     context_notes: Optional[str] = None
     glossary_profile: Optional[str] = None  # Series glossary profile this job shares with other episodes
     glossary_json: Optional[str] = None  # Character/terminology glossary produced before translating
+    # Extra target languages asked for at creation: translated copies are made when this run ends
+    extra_languages_json: Optional[str] = None
+    # The last creator pack (titles, description, chapters, Shorts moments) - see pipeline/creator_pack.py
+    creator_pack_json: Optional[str] = None
     usage_json: Optional[str] = None  # Gemini tokens and cost per stage (accumulates across runs)
     # "transcribe" (subtitles made from the audio) or "sync" (the user's own subtitle file re-timed)
     job_kind: str = Field(default="transcribe")
@@ -149,6 +154,23 @@ class Job(SQLModel, table=True):
         if self.source_language and self.source_language.lower() not in ("auto", "none"):
             return language_code(self.source_language) or self.source_language
         return language_code(self.detected_language) or self.detected_language
+
+
+class TranslationMemoryEntry(SQLModel, table=True):
+    """One approved translation of a line, reused as a reference by later projects
+    (see app/core/translation_memory.py)."""
+
+    __tablename__ = "translation_memory"
+    __table_args__ = (UniqueConstraint("source_lang", "target_lang", "source_key", name="uq_translation_memory_line"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    source_lang: str = Field(index=True)   # spoken language code ("en"), "" when unknown
+    target_lang: str = Field(index=True)   # target language as the project names it, case-folded
+    source_key: str = Field(index=True)    # the normalized original line
+    source_text: str
+    target_text: str
+    origin_job_id: Optional[str] = None
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class JobHistoryEntry(SQLModel, table=True):

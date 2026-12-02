@@ -148,6 +148,15 @@ def install_gpu_libs():
     return GpuLibsStatusSchema(**gpu_runtime.start_install())
 
 
+@router.get("/diagnostics")
+def diagnostics():
+    """Technical details for a problem report (version, system, GPU, end of the log) - scrubbed of
+    API keys, tokens, e-mail addresses and the user's name in paths."""
+    from app.core.diagnostics import report_text
+
+    return {"text": report_text()}
+
+
 @router.get("/log")
 def download_server_log():
     """The backend's own log (previous rotation included), for troubleshooting."""

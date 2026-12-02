@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { LanguageChips } from './LanguageChips';
 import type { OnscreenPosition, TranscriptionProvider } from '../../types';
 import { api } from '../../services/api';
 import { useJobStore } from '../../store/useJobStore';
@@ -7,7 +8,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { useT, formatUsd } from '../../i18n';
 import type { MessageKey } from '../../i18n';
 import { useCostEstimate } from '../../hooks/useCostEstimate';
-import { SOURCE_LANGUAGES, TARGET_LANGUAGES, sameLanguage, isSameExplicitLanguage } from './languages';
+import { SOURCE_LANGUAGES, TARGET_LANGUAGES, extraLanguagesFor, sameLanguage, isSameExplicitLanguage } from './languages';
 import {
   inferProviderFromModelId,
   isProviderReady,
@@ -685,6 +686,16 @@ export const PipelineConfig: React.FC = () => {
                     </option>
                   ))}
                 </select>
+                <div className="mt-3" data-testid="extra-languages">
+                  <label className="block text-zinc-400 mb-1 font-medium">{t('languageCopies.alsoTranslateTo')}</label>
+                  <LanguageChips
+                    value={extraLanguagesFor(pipelineConfig.extra_target_languages, pipelineConfig.target_language)}
+                    onChange={(next) => updatePipelineConfig({ extra_target_languages: next })}
+                    exclude={pipelineConfig.target_language}
+                    testIdPrefix="extra-lang"
+                  />
+                  <p className="mt-1 text-[11px] text-zinc-500 leading-relaxed">{t('languageCopies.alsoTranslateHint')}</p>
+                </div>
                 {isSameExplicitLanguage(pipelineConfig.source_language, pipelineConfig.target_language) && (
                   <div
                     data-testid="same-lang-polish-banner"

@@ -1155,6 +1155,9 @@ class PipelineOrchestrator:
             # Before the final status: from that moment the job may be started again, and the
             # history step (a thread hop) must not leave a window where it still counts as running
             await self._record_history()
+            if self.mode == "full":
+                # Before COMPLETED: whoever sees this project finish already sees its language copies
+                await self._start_language_copies()
             self._stage_progress_percent = None
             self._update_job(
                 status=JobStatus.COMPLETED,
@@ -1192,6 +1195,17 @@ class PipelineOrchestrator:
             await self._record_history()  # no-op unless an unexpected exit skipped it above
             log_job_summary(self.job_id, ctx)
             active_pipelines.pop(self.job_id, None)
+
+    async def _start_language_copies(self) -> None:
+        """The extra target languages asked for at creation: a translated copy per language."""
+        try:
+            from app.core.language_copies import start_pending_copies
+
+            ids = await start_pending_copies(self.job_id)
+            if ids:
+                await self._broadcast({"event": "LANGUAGE_COPIES_CREATED", "job_ids": ids})
+        except Exception as e:  # the project itself is done; a failed copy must not change that
+            logger.warning(f"Could not start the extra languages of {self.job_id}: {e}")
 
     async def _record_history(self) -> None:
         """A (re)translation or proactive stage re-run of a finished project becomes one step of its edit history.
