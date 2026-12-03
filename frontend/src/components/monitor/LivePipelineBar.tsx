@@ -12,7 +12,6 @@ import {
   Mic,
   Sliders,
   Languages,
-  Clock,
   Zap,
   StopCircle,
   AlertTriangle,
@@ -49,14 +48,6 @@ const ALL_STAGES: ReadonlyArray<{ key: JobStatus; icon: React.ComponentType<{ cl
   { key: 'TRANSLATING', icon: Languages },
   { key: 'SYNCING', icon: TimerReset },
 ];
-
-const formatEta = (seconds?: number | null, language: string = 'en') => {
-  if (!seconds || seconds <= 0) return null;
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  if (language === 'he') return mins > 0 ? `${mins} דק׳ ${secs} שנ׳` : `${secs} שנ׳`;
-  return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
-};
 
 export const LivePipelineBar: React.FC = () => {
   const activeJob = useJobStore((s) => s.activeJob);
@@ -259,14 +250,6 @@ export const LivePipelineBar: React.FC = () => {
               <span>{activeJob.speed_factor}x</span>
             </div>
           ) : null}
-          {isRunning && formatEta(activeJob.eta_seconds, language) && (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-sunken border border-line text-zinc-300 font-mono">
-              <Clock className="w-3.5 h-3.5 text-indigo-400" />
-              <span dir={language === 'he' ? 'rtl' : 'ltr'}>
-                {t('monitor.eta', { time: formatEta(activeJob.eta_seconds, language) || '' })}
-              </span>
-            </div>
-          )}
           {usageTotal ? (
             <div
               className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-sunken border border-line text-zinc-300"

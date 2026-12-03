@@ -1,14 +1,15 @@
 import React, { useState, useRef, useMemo, useCallback, useDeferredValue, useEffect } from 'react';
-import { AlertTriangle, Check, Loader2 } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronUp, Loader2, RotateCcw, X } from 'lucide-react';
 import { useJobStore } from '../../store/useJobStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { inferProviderFromModelId, isAnyAiReady, isProviderReady } from '../settings/labels';
 import { isActiveStatus, isRtlLanguage } from '../../types';
-import type { SubtitleSegment } from '../../types';
+import type { Gender, SubtitleSegment } from '../../types';
 import { SubtitleRow } from './SubtitleRow';
 import { RowTranslateDialog } from './RowTranslateDialog';
 import { InsertSegmentDialog } from './InsertSegmentDialog';
-import { findSegmentAt } from '../../utils/time';
+import { findSegmentAt, isTypingTarget } from '../../utils/time';
+import { isUncertainAddressee } from './table/addressee';
 import { useT } from '../../i18n';
 import { api } from '../../services/api';
 import { SearchReplaceBar } from './table/SearchReplaceBar';
@@ -42,6 +43,7 @@ export const SubtitleTable: React.FC = () => {
   const selectedSegmentIndex = useJobStore((s) => s.selectedSegmentIndex);
   const setSelectedSegmentIndex = useJobStore((s) => s.setSelectedSegmentIndex);
   const problemFilter = useJobStore((s) => s.problemFilter);
+  const setProblemFilter = useJobStore((s) => s.setProblemFilter);
   const seekTo = useJobStore((s) => s.seekTo);
   const updateSegment = useJobStore((s) => s.updateSegment);
   const deleteSegment = useJobStore((s) => s.deleteSegment);
@@ -60,7 +62,7 @@ export const SubtitleTable: React.FC = () => {
   const keyOverride = useJobStore((s) => s.pipelineConfig.gemini_api_key_override);
   const appSettings = useSettingsStore((s) => s.settings);
   const activeProvider =
-    appSettings?.translation.provider || inferProviderFromModelId(jobGeminiModel || appSettings?.translation.model);
+    appSettings?.translation?.provider || inferProviderFromModelId(jobGeminiModel || appSettings?.translation?.model);
   const canTranslate =
     isProviderReady(systemInfo, activeProvider, keyOverride) || isAnyAiReady(systemInfo, keyOverride);
   const timingBusy = useJobStore((s) => s.timingBusy);
@@ -297,6 +299,83 @@ export const SubtitleTable: React.FC = () => {
     [filteredSegments, selectedSegmentIndex, scrollToListIndex, onSelect]
   );
 
+  const handleRetranslateRow = useCallback(
+    (segmentId: number, gender: Gender) => {
+      void retranslate({
+        segment_ids: [segmentId],
+        addressee_gender: gender,
+      });
+    },
+    [retranslate]
+  );
+
+  const hasActiveFilters =
+    Boolean(searchTerm.trim()) || tagFilter !== 'ALL' || speakerFilter !== 'ALL' || problemFilter !== 'NONE';
+
+  const resetAllFilters = useCallback(() => {
+    setSearchTerm('');
+    setTagFilter('ALL');
+    setSpeakerFilter('ALL');
+    setProblemFilter('NONE');
+  }, [setSpeakerFilter, setProblemFilter]);
+
+  const problemSegmentIds = useMemo(() => {
+    const latinRe = /[A-Za-z]{3,}/;
+    const ids: number[] = [];
+    for (const s of segments) {
+      if (!s.id) continue;
+      const untrans =
+        !!s.translation_failed ||
+        (hasTranslationExpectation && !translationEnabled && !s.translated_text?.trim());
+      const latin = isRtl && !!s.translated_text && latinRe.test(s.translated_text);
+      const highCps = (s.cps ?? 0) > maxCps || (isSyncJob && (s.confidence ?? 1) < 0.5);
+      const uncAddr = isUncertainAddressee(s.addressee);
+      const overlap = overlappedIds.has(s.id);
+      if (untrans || latin || highCps || uncAddr || overlap) ids.push(s.id);
+    }
+    return ids;
+  }, [segments, hasTranslationExpectation, translationEnabled, isRtl, maxCps, isSyncJob, overlappedIds]);
+
+  const stepProblem = useCallback(
+    (delta: 1 | -1) => {
+      if (problemSegmentIds.length === 0) return;
+      const curSeg = segments.find((s) => s.index === selectedSegmentIndex);
+      const curPos = curSeg?.id ? problemSegmentIds.indexOf(curSeg.id) : -1;
+      const nextPos =
+        curPos >= 0
+          ? (curPos + delta + problemSegmentIds.length) % problemSegmentIds.length
+          : delta > 0
+            ? 0
+            : problemSegmentIds.length - 1;
+      const targetId = problemSegmentIds[nextPos];
+      const listIdx = filteredSegments.findIndex((s) => s.id === targetId);
+      if (listIdx >= 0) {
+        scrollToListIndex(listIdx);
+        onSelect(filteredSegments[listIdx]);
+      } else {
+        const seg = segments.find((s) => s.id === targetId);
+        if (seg) onSelect(seg);
+      }
+    },
+    [problemSegmentIds, segments, selectedSegmentIndex, filteredSegments, scrollToListIndex, onSelect]
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || isTypingTarget(e.target)) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      if (e.code === 'KeyN') {
+        e.preventDefault();
+        stepProblem(1);
+      } else if (e.code === 'KeyP') {
+        e.preventDefault();
+        stepProblem(-1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [stepProblem]);
+
   const selectAllLabel = allFilteredChecked
     ? t('table.deselectAllShown')
     : t('table.selectAllShown', { count: selectableFilteredIds.length });
@@ -393,6 +472,30 @@ export const SubtitleTable: React.FC = () => {
 
           <div className="flex items-center gap-3 flex-wrap">
             <ProblemFilterSelect stats={problemStats} isRtl={isRtl} isSyncJob={isSyncJob} />
+            {problemSegmentIds.length > 0 && (
+              <div className="inline-flex items-center rounded-lg border border-line bg-surface overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => stepProblem(-1)}
+                  title={t('table.prevProblem')}
+                  aria-label={t('table.prevProblem')}
+                  data-testid="prev-problem-btn"
+                  className="p-1 text-amber-300 hover:bg-zinc-800 cursor-pointer"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stepProblem(1)}
+                  title={t('table.nextProblem')}
+                  aria-label={t('table.nextProblem')}
+                  data-testid="next-problem-btn"
+                  className="p-1 text-amber-300 hover:bg-zinc-800 border-s border-line cursor-pointer"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             <TableActions
               canRecheck={canRecheck}
               canInsert={canInsert}
@@ -405,6 +508,74 @@ export const SubtitleTable: React.FC = () => {
             />
           </div>
         </div>
+        {hasActiveFilters && (
+          <div
+            data-testid="active-filters-bar"
+            className="flex flex-wrap items-center gap-1.5 px-1 pt-1 text-[11px]"
+          >
+            <span className="text-zinc-500">{t('table.activeFilters')}</span>
+            {searchTerm.trim() && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                data-testid="chip-clear-search"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/40 text-indigo-200 hover:bg-indigo-500/25 cursor-pointer"
+              >
+                <span>{t('table.filterChipSearch', { term: searchTerm.trim() })}</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            {tagFilter !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setTagFilter('ALL')}
+                data-testid="chip-clear-tag"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/40 text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+              >
+                <span>{t('table.filterChipTag', { tag: tagFilter })}</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            {speakerFilter !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSpeakerFilter('ALL')}
+                data-testid="chip-clear-speaker"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-500/15 border border-violet-500/40 text-violet-200 hover:bg-violet-500/25 cursor-pointer"
+              >
+                <span>
+                  {t('table.filterChipSpeaker', {
+                    speaker:
+                      speakerFilter === '__NONE__'
+                        ? t('speakers.unassigned')
+                        : speakers?.[speakerFilter]?.label || speakerFilter,
+                  })}
+                </span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            {problemFilter !== 'NONE' && (
+              <button
+                type="button"
+                onClick={() => setProblemFilter('NONE')}
+                data-testid="chip-clear-problem"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+              >
+                <span>{t('table.filterChipProblem')}</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              data-testid="reset-filters-btn"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-line cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>{t('table.resetFilters')}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {(qa.issues !== null || qa.error) && (
@@ -495,8 +666,19 @@ export const SubtitleTable: React.FC = () => {
           <tbody ref={tbodyRef} className="divide-y divide-line/60 font-sans">
             {filteredSegments.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-12 text-center text-zinc-500">
-                  {segments.length === 0 ? t('table.empty') : t('table.noFilterMatch')}
+                <td colSpan={5} className="py-12 text-center text-zinc-500 space-y-2">
+                  <div>{segments.length === 0 ? t('table.empty') : t('table.noFilterMatch')}</div>
+                  {segments.length > 0 && hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={resetAllFilters}
+                      data-testid="empty-reset-filters-btn"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-line text-xs cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{t('table.resetFilters')}</span>
+                    </button>
+                  )}
                 </td>
               </tr>
             ) : (
@@ -536,6 +718,7 @@ export const SubtitleTable: React.FC = () => {
                       onSplit={canInsert ? handleSplitRow : undefined}
                       onDelete={canInsert ? handleDeleteRow : undefined}
                       onFilterTag={setTagFilter}
+                      onRetranslateRow={canTranslate ? handleRetranslateRow : undefined}
                       overlapsNeighbor={overlappedIds.has(seg.id ?? -1)}
                       canDrag={rowCanDrag}
                       isDragging={rowCanDrag && dragId === seg.id}

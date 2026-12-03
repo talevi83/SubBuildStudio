@@ -102,7 +102,7 @@ describe('Addressee tag on subtitle rows', () => {
     expect(isUncertainAddressee(undefined)).toBe(false);
   });
 
-  it('shows a read-only tag on rows that have one and filters the unsettled ones', () => {
+  it('shows interactive Speaking to pills and filters the unsettled ones without mutating on click', () => {
     const job = makeJob();
     job.segments[0].addressee = { ...sure, locked: true, source: 'manual', confidence: 1 };
     useJobStore.setState({ activeJob: job });
@@ -111,7 +111,7 @@ describe('Addressee tag on subtitle rows', () => {
     const { getAllByTestId, getByTestId } = render(<SubtitleTable />);
     const tags = getAllByTestId('segment-addressee-pill');
     expect(tags).toHaveLength(2); // the line with nothing gendered has no tag
-    expect(tags.every((tag) => tag.tagName === 'SPAN')).toBe(true); // nothing to pick from here
+    expect(tags.every((tag) => tag.tagName === 'SPAN')).toBe(true); // opens popover on click rather than mutating directly
     expect(tags[0].dataset.choice).toBe('female');
     expect(tags[0].dataset.locked).toBe('true');
     expect(tags[0].textContent).toContain('Woman');
@@ -130,6 +130,7 @@ describe('Addressee tag on subtitle rows', () => {
   it('fixes the listener through the selected rows: re-translates them as spoken to a woman', async () => {
     const job = makeJob();
     useJobStore.setState({ activeJob: job });
+    vi.spyOn(useJobStore.getState(), 'connectWebSocket').mockImplementation(() => {});
     const retranslate = vi.spyOn(api, 'retranslate').mockResolvedValue({ ...job, status: 'TRANSLATING' });
 
     const { getByTestId } = render(<SubtitleTable />);

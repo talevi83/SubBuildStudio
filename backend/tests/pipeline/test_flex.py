@@ -110,6 +110,7 @@ def test_estimate_halves_flex_stages():
     for step in flexed.values():
         step["flex"] = True
     fl = mc.estimate_job_cost(2700, True, True, AppSettings.model_validate(flexed))
+    assert set(fl["stages"]) == {"translation", "glossary", "onscreen", "foreign"}
     for name, stage in fl["stages"].items():
         assert stage["flex"] is True
         assert stage["cost_usd"] == pytest.approx(std["stages"][name]["cost_usd"] / 2, abs=1e-4)
@@ -265,6 +266,7 @@ def test_check_probes_flex_when_enabled(client: TestClient, monkeypatch):
         "vision": {"model": "gemini-3.5-flash-lite", "thinking": "minimal", "flex": True},
         "vision_media_resolution": "low"}}
     data = client.post("/api/settings/check", json=body).json()
+    assert set(data["steps"]) == {"translation", "glossary", "vision"}
     assert all(step["ok"] for step in data["steps"].values())
     tiers = {m: _tier(c) for m, _, c in fake.calls}
     assert tiers == {"gemini-3.8-flash": "flex", "gemini-3.6-flash": None, "gemini-3.5-flash-lite": "flex"}

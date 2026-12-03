@@ -40,7 +40,8 @@ def test_multi_key_vault_crud_and_secret_masking(client: TestClient):
     assert r1.status_code == 200
     k1 = r1.json()["key"]
     assert k1["is_default"] is True
-    assert "1111aaaa" not in (k1["masked_key"] or "") or k1["masked_key"] == "sk-p••••••••aaaa"
+    assert k1["masked_key"] == "sk-p••••••••aaaa"
+    assert "1111aaaa" not in k1["masked_key"]
 
     r2 = client.post("/api/settings/keys", json={
         "provider": "openai", "label": "Work", "api_key": "sk-proj-secret-2222bbbb", "is_default": True, "verify": False,

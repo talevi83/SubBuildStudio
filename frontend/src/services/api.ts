@@ -620,6 +620,35 @@ export const api = {
     );
   },
 
+  /** Save subtitles next to the video for multiple selected projects. */
+  bulkSaveNextToVideo(
+    jobIds: string[],
+    options?: { format?: 'srt' | 'vtt' | 'ass'; overwrite?: boolean }
+  ): Promise<import('../types').BulkSaveNextToVideoResult> {
+    return request(
+      `${API_BASE}/jobs/bulk-save-next-to-video`,
+      json('POST', { job_ids: jobIds, format: options?.format ?? 'srt', overwrite: options?.overwrite ?? true }),
+      'Could not save subtitles next to videos'
+    );
+  },
+
+  /** Download a single ZIP containing subtitles for all selected projects. */
+  async bulkExportZip(
+    jobIds: string[],
+    options?: { format?: 'srt' | 'vtt' | 'ass' }
+  ): Promise<Blob> {
+    const res = await fetch(
+      `${API_BASE}/jobs/bulk-export-zip`,
+      json('POST', { job_ids: jobIds, format: options?.format ?? 'srt' })
+    );
+    if (res.status === 401) throw new Error(NOT_SIGNED_IN);
+    if (!res.ok) {
+      const err = await res.json().catch(() => null);
+      throw new Error(errorDetail(err, 'Bulk ZIP export failed'));
+    }
+    return res.blob();
+  },
+
   /** Start making a copy of the video with the subtitles inside (poll getEmbedVideoStatus for progress). */
   startEmbedVideo(jobId: string, options: EmbedVideoOptions): Promise<EmbedVideoStatus> {
     return request(

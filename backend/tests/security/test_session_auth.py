@@ -43,7 +43,7 @@ def test_bootstrap_link_sets_an_httponly_cookie_and_cleans_the_url():
         assert "HttpOnly" in cookie and "samesite=lax" in cookie.lower()
         # The browser now sends the cookie: the API and the page work without the header
         assert browser.get("/api/jobs").status_code == 200
-        assert browser.get("/").status_code != 401
+        assert browser.get("/").status_code in (200, 404)
 
 
 def test_dev_bootstrap_through_the_api_proxy():

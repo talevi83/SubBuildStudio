@@ -37,10 +37,12 @@ def test_embed_commands_restrict_both_inputs():
     probe = {"streams": [{"index": 0, "codec_type": "video"}, {"index": 1, "codec_type": "audio", "codec_name": "aac"}]}
     soft = ve.build_soft_command("/v/movie.mkv", "/tmp/subs.srt", "/v/out.mkv", probe, ve.EmbedOptions())
     burn = ve.build_burn_command("/v/movie.mkv", "subs.srt", "/v/out.mp4", probe, ve.EmbedOptions(mode="burn"), "libx264")
+    assert soft.count("-i") == 2
+    assert burn.count("-i") == 1
     for cmd in (soft, burn):
         for i, arg in enumerate(cmd):
             if arg == "-i":
-                assert cmd[i - 4:i] == INPUT_RESTRICTIONS
+                assert i >= 4 and cmd[i - 4:i] == INPUT_RESTRICTIONS
 
 
 @needs_ffmpeg
@@ -54,7 +56,7 @@ async def test_disguised_playlists_and_scripts_are_refused(tmp_path, name, conte
 
     fake = tmp_path / name
     fake.write_text(content)
-    with pytest.raises(Exception):
+    with pytest.raises(RuntimeError, match="ffprobe failed"):
         await probe_media_file(str(fake))
 
 

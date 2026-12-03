@@ -63,6 +63,8 @@ describe('subtitle style customization', () => {
     cleanup();
     vi.restoreAllMocks();
     localStorage.clear();
+    vi.spyOn(api, 'getWaveform').mockResolvedValue({ job_id: 'job_s1', peaks_per_second: 50, duration: 10, peaks: [0.1] });
+    vi.spyOn(api, 'getLatestEmbedVideo').mockResolvedValue({ state: 'idle' } as any);
     useUiStore.setState({ language: 'en', shortcutsOpen: false });
     useUiStore.getState().resetSubtitleStyle();
     useJobStore.setState({

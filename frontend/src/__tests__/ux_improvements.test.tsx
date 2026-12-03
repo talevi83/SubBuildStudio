@@ -197,6 +197,7 @@ describe('player shortcuts', () => {
   beforeEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.spyOn(api, 'getWaveform').mockResolvedValue({ job_id: 'job_u1', peaks_per_second: 50, duration: 60, peaks: [0.1] });
     useUiStore.setState({ language: 'en', shortcutsOpen: false });
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   });

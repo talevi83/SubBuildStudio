@@ -278,6 +278,27 @@ public class SubBuildApiClient {
         return RestAssured.given().spec(authed()).delete("/api/settings/keys/{keyId}", keyId);
     }
 
+    public Response importProjectBytes(byte[] subbuildBytes) {
+        return RestAssured.given()
+                .spec(authedNoBodyType())
+                .multiPart("file", "project.subbuild", subbuildBytes, "application/octet-stream")
+                .post("/api/projects/import");
+    }
+
+    public Response bulkExportZip(List<String> jobIds, String format) {
+        return RestAssured.given()
+                .spec(authed())
+                .body(Map.of("job_ids", jobIds, "format", format))
+                .post("/api/jobs/bulk-export-zip");
+    }
+
+    public Response bulkSaveNextToVideo(List<String> jobIds, String format) {
+        return RestAssured.given()
+                .spec(authed())
+                .body(Map.of("job_ids", jobIds, "format", format))
+                .post("/api/jobs/bulk-save-next-to-video");
+    }
+
     // -------------------------------------------------------------------------
     // Hybrid API + UI Seeding Helpers
     // -------------------------------------------------------------------------

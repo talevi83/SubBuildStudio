@@ -38,6 +38,12 @@ public class HelpPage extends BasePage {
         return this;
     }
 
+    public boolean isFaqAnswerVisible(int zeroBasedIndex) {
+        List<WebElement> buttons = waitAllVisible(FAQ_BUTTONS);
+        List<WebElement> answers = buttons.get(zeroBasedIndex).findElements(By.xpath("./following-sibling::div"));
+        return !answers.isEmpty() && answers.get(0).isDisplayed();
+    }
+
     public IngestPage backToStudio() {
         click(BACK_BTN);
         return new IngestPage(driver);

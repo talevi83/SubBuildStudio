@@ -58,6 +58,8 @@ describe('SubBuild Studio UI reliability & editor round-trip', () => {
   beforeEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    localStorage.clear();
+    useSettingsStore.setState({ settings: null, catalog: [], providers: {}, keys: [], loaded: false, error: null });
     useJobStore.setState({
       activeJob: null,
       jobs: [],

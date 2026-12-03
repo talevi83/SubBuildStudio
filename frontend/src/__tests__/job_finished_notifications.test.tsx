@@ -108,9 +108,14 @@ describe('alerts when a project finishes', () => {
 });
 
 describe('notification settings', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    localStorage.clear();
   });
 
   it('remembers both switches', () => {
@@ -118,8 +123,12 @@ describe('notification settings', () => {
     vi.spyOn(notifications, 'requestNotificationPermission').mockResolvedValue('granted');
     const { getByTestId } = render(<NotificationsSection />);
     fireEvent.click(getByTestId('notifications-sound-switch'));
+    fireEvent.click(getByTestId('notifications-system-switch'));
     expect(useNotifyStore.getState().sound).toBe(false);
-    expect(JSON.parse(localStorage.getItem('subbuild.notifications') || '{}').sound).toBe(false);
+    expect(useNotifyStore.getState().systemNotification).toBe(false);
+    const saved = JSON.parse(localStorage.getItem('subbuild.notifications') || '{}');
+    expect(saved.sound).toBe(false);
+    expect(saved.systemNotification).toBe(false);
   });
 
   it('explains when the browser blocks notifications', async () => {
