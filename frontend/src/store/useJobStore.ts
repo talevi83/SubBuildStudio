@@ -245,7 +245,7 @@ interface JobState {
   deleteJobs: (jobIds: string[]) => Promise<void>;
   deleteAllJobs: () => Promise<void>;
   previewSegmentTiming: (segmentId: number, patch: { start_time: number; end_time: number }) => void;
-  updateSegment: (segmentId: number, patch: SegmentPatch) => Promise<void>;
+  updateSegment: (segmentId: number, patch: SegmentPatch, targetJobId?: string) => Promise<void>;
   /** Replace in every line; `options` is the search options, or just "use regex" (older callers) */
   replaceAll: (
     search: string,
@@ -282,6 +282,9 @@ export interface Notice {
 let activeSocket: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempts = 0;
+let selectRequestId = 0;
+/** Per-(job, segment) timing revision so out-of-order responses never revert newer nudges */
+const segmentTimingSeq = new Map<string, number>();
 /** Segment saves still on their way: undo and export wait for them, so a late autosave can't race */
 const inflightSaves = new Set<Promise<unknown>>();
 const pendingFlushCallbacks = new Set<() => void>();
@@ -531,9 +534,11 @@ export const useJobStore = create<JobState>((set, get) => {
     addSegment: async (body) => {
       const job = get().activeJob;
       if (!job) return 'No project is open';
+      const jobId = job.id;
       try {
-        const res = await api.createSegment(job.id, body);
-        if (get().activeJob?.id !== job.id) return null;
+        await flushAllPendingEdits();
+        const res = await api.createSegment(jobId, body);
+        if (get().activeJob?.id !== jobId) return null;
         patchActiveJob({ segments: res.segments });
         const created = res.segments.find((s) => s.id === res.created_id);
         set({ insertDraft: null, selectedSegmentIndex: created?.index ?? null });
@@ -641,11 +646,14 @@ export const useJobStore = create<JobState>((set, get) => {
       const job = get().activeJob;
       get().updatePipelineConfig({ onscreen_position: pos });
       if (!job) return;
+      const jobId = job.id;
       patchActiveJob({ onscreen_position: pos });
       try {
-        await api.updateJobSettings(job.id, { onscreen_position: pos });
+        await api.updateJobSettings(jobId, { onscreen_position: pos });
       } catch (e: unknown) {
-        set({ error: e instanceof Error ? e.message : String(e) });
+        if (get().activeJob?.id === jobId) {
+          set({ error: e instanceof Error ? e.message : String(e) });
+        }
       }
     },
     ingestMode: savedSyncPrefs.ingestMode,
@@ -672,22 +680,23 @@ export const useJobStore = create<JobState>((set, get) => {
     flushPendingEdits: () => flushAllPendingEdits(),
     applySettingsDefaults: (defaults, overwriteSaved = false) => {
       const cfg = get().pipelineConfig;
+      const currentSaved = loadSavedConfig();
       const next: JobConfig = {
         ...cfg,
         onscreen_position:
-          overwriteSaved || savedConfig.onscreen_position === undefined
+          overwriteSaved || currentSaved.onscreen_position === undefined
             ? (defaults.onscreen_position ?? cfg.onscreen_position)
             : cfg.onscreen_position,
         convert_to_metric:
-          overwriteSaved || savedConfig.convert_to_metric === undefined
+          overwriteSaved || currentSaved.convert_to_metric === undefined
             ? (defaults.convert_to_metric ?? cfg.convert_to_metric)
             : cfg.convert_to_metric,
         remove_sdh_speakers:
-          overwriteSaved || savedConfig.remove_sdh_speakers === undefined
+          overwriteSaved || currentSaved.remove_sdh_speakers === undefined
             ? (defaults.remove_sdh_speakers ?? cfg.remove_sdh_speakers)
             : cfg.remove_sdh_speakers,
         skip_end_credits:
-          overwriteSaved || savedConfig.skip_end_credits === undefined
+          overwriteSaved || currentSaved.skip_end_credits === undefined
             ? (defaults.skip_end_credits ?? cfg.skip_end_credits)
             : cfg.skip_end_credits,
       };
@@ -699,12 +708,13 @@ export const useJobStore = create<JobState>((set, get) => {
       try {
         const info = await api.getSystemInfo();
         const cfg = get().pipelineConfig;
+        const currentSaved = loadSavedConfig();
         set({
           systemInfo: info,
           pipelineConfig: {
             ...cfg,
             // Saved choice wins; otherwise use the server default
-            whisper_model: savedConfig.whisper_model || info.whisper_default_model || cfg.whisper_model,
+            whisper_model: currentSaved.whisper_model || info.whisper_default_model || cfg.whisper_model,
           },
         });
       } catch (e) {
@@ -723,9 +733,13 @@ export const useJobStore = create<JobState>((set, get) => {
 
     selectJob: async (jobId: string) => {
       if (get().activeJob?.id === jobId) return;
+      const reqId = ++selectRequestId;
       try {
         set({ isLoading: true, error: null });
+        await flushAllPendingEdits();
+        if (reqId !== selectRequestId) return;
         const job = await api.getJob(jobId);
+        if (reqId !== selectRequestId) return;
         const hasTranslation = job.segments.some((s) => Boolean(s.translated_text));
         const isRtlSource = isRtlLanguage(job.detected_language || job.source_language);
         const untranslatedRtl = !hasTranslation && isRtlSource;
@@ -743,7 +757,7 @@ export const useJobStore = create<JobState>((set, get) => {
           videoCurrentTime: 0,
           seekRequest: null,
           stageMessage: null,
-          savingCount: 0,
+          savingCount: inflightSaves.size > 0 ? get().savingCount : 0,
           lastSavedAt: null,
           ...(untranslatedRtl
             ? {
@@ -755,7 +769,9 @@ export const useJobStore = create<JobState>((set, get) => {
         get().connectWebSocket(jobId);
         void get().refreshHistory();
       } catch (e: any) {
-        set({ error: e.message, isLoading: false });
+        if (reqId === selectRequestId) {
+          set({ error: e.message, isLoading: false });
+        }
       }
     },
 
@@ -805,6 +821,8 @@ export const useJobStore = create<JobState>((set, get) => {
     },
 
     clearActiveJob: () => {
+      ++selectRequestId;
+      flushPendingEditsNow();
       get().disconnectWebSocket();
       set({
         activeJob: null,
@@ -823,7 +841,7 @@ export const useJobStore = create<JobState>((set, get) => {
         speakerFilter: 'ALL',
         seekRequest: null,
         stageMessage: null,
-        savingCount: 0,
+        savingCount: inflightSaves.size > 0 ? get().savingCount : 0,
         lastSavedAt: null,
       });
     },
@@ -915,6 +933,7 @@ export const useJobStore = create<JobState>((set, get) => {
             jobs: [...[...createdJobs].reverse(), ...state.jobs],
             batchProbes: [],
             probeResult: null,
+            pipelineConfig: { ...state.pipelineConfig, gemini_api_key_override: '' },
             isLoading: false,
             selectedSegmentIndex: null,
             seekRequest: null,
@@ -963,6 +982,7 @@ export const useJobStore = create<JobState>((set, get) => {
           activeJob: newJob,
           jobs: [newJob, ...state.jobs],
           batchProbes: [],
+          pipelineConfig: { ...state.pipelineConfig, gemini_api_key_override: '' },
           isLoading: false,
           selectedSegmentIndex: null,
           seekRequest: null,
@@ -1026,17 +1046,22 @@ export const useJobStore = create<JobState>((set, get) => {
     retranslateActiveJob: async (options) => {
       const { activeJob, pipelineConfig } = get();
       if (!activeJob) return;
+      const jobId = activeJob.id;
       try {
+        await flushAllPendingEdits();
+        if (get().activeJob?.id !== jobId) return;
         set({ error: null });
-        const job = await api.retranslate(activeJob.id, {
+        const job = await api.retranslate(jobId, {
           gemini_api_key_override: pipelineConfig.gemini_api_key_override || undefined,
           ...options,
         });
+        const cur = get().activeJob;
+        if (!cur || cur.id !== jobId) return;
         // Keep the segments we already have; the job response carries the new status
-        patchActiveJob({ ...job, segments: options.only_failed || options.segment_ids ? activeJob.segments : job.segments });
-        get().connectWebSocket(activeJob.id);
+        patchActiveJob({ ...job, segments: options.only_failed || options.segment_ids ? cur.segments : job.segments });
+        get().connectWebSocket(jobId);
       } catch (e: any) {
-        set({ error: e.message });
+        if (get().activeJob?.id === jobId) set({ error: e.message });
       }
     },
 
@@ -1059,9 +1084,11 @@ export const useJobStore = create<JobState>((set, get) => {
     relinkActiveVideo: async (videoPath) => {
       const { activeJob } = get();
       if (!activeJob) return false;
+      const jobId = activeJob.id;
       try {
         set({ error: null });
-        const job = await api.relinkVideo(activeJob.id, videoPath);
+        const job = await api.relinkVideo(jobId, videoPath);
+        if (get().activeJob?.id !== jobId) return false;
         patchActiveJob({ video_path: job.video_path, video_available: job.video_available, file_size: job.file_size, is_upload: job.is_upload });
         return true;
       } catch (e: any) {
@@ -1088,16 +1115,20 @@ export const useJobStore = create<JobState>((set, get) => {
     rerunStageActiveJob: async (options) => {
       const { activeJob, pipelineConfig } = get();
       if (!activeJob) return false;
+      const jobId = activeJob.id;
       try {
         await flushAllPendingEdits();
+        if (get().activeJob?.id !== jobId) return false;
         set({ error: null });
-        const job = await api.rerunStage(activeJob.id, {
+        const job = await api.rerunStage(jobId, {
           gemini_api_key_override: pipelineConfig.gemini_api_key_override || undefined,
           ...options,
         });
-        patchActiveJob({ ...job, segments: activeJob.segments });
+        const cur = get().activeJob;
+        if (!cur || cur.id !== jobId) return false;
+        patchActiveJob({ ...job, segments: cur.segments });
         set({ rerunStageDialog: null });
-        get().connectWebSocket(activeJob.id);
+        get().connectWebSocket(jobId);
         return true;
       } catch (e: any) {
         set({ error: e.message });
@@ -1156,11 +1187,14 @@ export const useJobStore = create<JobState>((set, get) => {
       });
     },
 
-    updateSegment: async (segmentId, patch) => {
-      const { activeJob } = get();
-      if (!activeJob) return;
-      const jobId = activeJob.id;
+    updateSegment: async (segmentId, patch, targetJobId) => {
+      const active = get().activeJob;
+      const jobId = targetJobId ?? active?.id;
+      if (!jobId) return;
       const timingChanged = patch.start_time !== undefined || patch.end_time !== undefined;
+      const seqKey = `${jobId}:${segmentId}`;
+      const timingReqSeq = timingChanged ? (segmentTimingSeq.get(seqKey) ?? 0) + 1 : 0;
+      if (timingChanged) segmentTimingSeq.set(seqKey, timingReqSeq);
 
       const normalizeSegments = (segs: SubtitleSegment[]) => {
         if (!timingChanged) return segs;
@@ -1169,12 +1203,14 @@ export const useJobStore = create<JobState>((set, get) => {
           .map((s, idx) => ({ ...s, index: idx + 1 }));
       };
 
-      // Optimistic: show the change immediately, the server only confirms derived fields
-      patchActiveJob({
-        segments: normalizeSegments(
-          activeJob.segments.map((s) => (s.id === segmentId ? { ...s, ...patch } : s))
-        ),
-      });
+      // Optimistic: show the change immediately if this job is still open
+      if (active && active.id === jobId) {
+        patchActiveJob({
+          segments: normalizeSegments(
+            active.segments.map((s) => (s.id === segmentId ? { ...s, ...patch } : s))
+          ),
+        });
+      }
 
       set((s) => ({ savingCount: s.savingCount + 1 }));
       try {
@@ -1187,6 +1223,7 @@ export const useJobStore = create<JobState>((set, get) => {
           set((s) => ({ savingCount: Math.max(0, s.savingCount - 1), lastSavedAt: Date.now() }));
           return;
         }
+        const applyTiming = timingChanged && segmentTimingSeq.get(seqKey) === timingReqSeq;
         set((s) => ({
           savingCount: Math.max(0, s.savingCount - 1),
           lastSavedAt: Date.now(),
@@ -1200,8 +1237,8 @@ export const useJobStore = create<JobState>((set, get) => {
                       // Text may have changed again while the request was in flight — keep local text
                       cps: saved.cps,
                       translation_failed: saved.translation_failed,
-                      start_time: patch.start_time !== undefined ? saved.start_time : s.start_time,
-                      end_time: patch.end_time !== undefined ? saved.end_time : s.end_time,
+                      start_time: applyTiming && patch.start_time !== undefined ? saved.start_time : s.start_time,
+                      end_time: applyTiming && patch.end_time !== undefined ? saved.end_time : s.end_time,
                     }
                   : s
               )
@@ -1210,15 +1247,17 @@ export const useJobStore = create<JobState>((set, get) => {
         }));
       } catch (e: any) {
         set((s) => ({ savingCount: Math.max(0, s.savingCount - 1), error: `Could not save subtitle: ${e.message}` }));
-        get().refreshActiveJob();
+        if (get().activeJob?.id === jobId) get().refreshActiveJob();
       }
     },
 
     saveGlossary: async (glossary, profile) => {
       const { activeJob } = get();
       if (!activeJob) return false;
+      const jobId = activeJob.id;
       try {
-        const saved = await api.saveGlossary(activeJob.id, glossary, profile);
+        const saved = await api.saveGlossary(jobId, glossary, profile);
+        if (get().activeJob?.id !== jobId) return true;
         patchActiveJob({
           glossary: saved,
           ...(profile !== undefined ? { glossary_profile: profile.trim() || null } : {}),
@@ -1233,8 +1272,10 @@ export const useJobStore = create<JobState>((set, get) => {
     saveSpeakers: async (speakers) => {
       const { activeJob } = get();
       if (!activeJob) return false;
+      const jobId = activeJob.id;
       try {
-        const updated = await api.updateSpeakers(activeJob.id, speakers);
+        const updated = await api.updateSpeakers(jobId, speakers);
+        if (get().activeJob?.id !== jobId) return true;
         patchActiveJob({ speakers: updated.speakers ?? speakers });
         return true;
       } catch (e: any) {
@@ -1248,6 +1289,8 @@ export const useJobStore = create<JobState>((set, get) => {
       if (!activeJob) return false;
       const jobId = activeJob.id;
       try {
+        await flushAllPendingEdits();
+        if (get().activeJob?.id !== jobId) return false;
         const updated = await api.diarizeJob(jobId, opts);
         if (get().activeJob?.id !== jobId) return false;
         patchActiveJob({
@@ -1269,6 +1312,8 @@ export const useJobStore = create<JobState>((set, get) => {
       if (!activeJob) return false;
       const jobId = activeJob.id;
       try {
+        await flushAllPendingEdits();
+        if (get().activeJob?.id !== jobId) return false;
         const updated = await api.matchSpeakers(jobId, opts);
         if (get().activeJob?.id !== jobId) return false;
         patchActiveJob({
@@ -1289,6 +1334,8 @@ export const useJobStore = create<JobState>((set, get) => {
       if (!activeJob || sourceSpeakerIds.length === 0) return false;
       const jobId = activeJob.id;
       try {
+        await flushAllPendingEdits();
+        if (get().activeJob?.id !== jobId) return false;
         const updated = await api.mergeSpeakers(jobId, sourceSpeakerIds, targetSpeakerId);
         if (get().activeJob?.id !== jobId) return false;
         patchActiveJob({
@@ -1308,9 +1355,12 @@ export const useJobStore = create<JobState>((set, get) => {
       const { activeJob } = get();
       if (!activeJob || segmentIds.length === 0) return;
       const jobId = activeJob.id;
+      await flushAllPendingEdits();
+      const freshJob = get().activeJob;
+      if (!freshJob || freshJob.id !== jobId) return;
       const idSet = new Set(segmentIds);
       patchActiveJob({
-        segments: activeJob.segments.map((s) => (s.id && idSet.has(s.id) ? { ...s, speaker } : s)),
+        segments: freshJob.segments.map((s) => (s.id && idSet.has(s.id) ? { ...s, speaker } : s)),
       });
       set((s) => ({ savingCount: s.savingCount + 1 }));
       try {
@@ -1329,7 +1379,7 @@ export const useJobStore = create<JobState>((set, get) => {
         scheduleHistoryRefresh();
       } catch (e: any) {
         set((s) => ({ savingCount: Math.max(0, s.savingCount - 1), error: e.message }));
-        void get().refreshActiveJob();
+        if (get().activeJob?.id === jobId) void get().refreshActiveJob();
       }
     },
 
@@ -1339,6 +1389,8 @@ export const useJobStore = create<JobState>((set, get) => {
       const jobId = activeJob.id;
       set({ timingBusy: true, timingNote: null });
       try {
+        await flushAllPendingEdits();
+        if (get().activeJob?.id !== jobId) return;
         const res = await api.retimeJob(jobId);
         if (get().activeJob?.id !== jobId) return;
         patchActiveJob({ segments: res.segments });
@@ -1357,6 +1409,8 @@ export const useJobStore = create<JobState>((set, get) => {
       const jobId = activeJob.id;
       set({ timingBusy: true, timingNote: null });
       try {
+        await flushAllPendingEdits();
+        if (get().activeJob?.id !== jobId) return;
         const res = await api.moveSegment(jobId, segmentId, toPosition);
         if (get().activeJob?.id !== jobId) return;
         patchActiveJob({ segments: res.segments });
@@ -1364,7 +1418,7 @@ export const useJobStore = create<JobState>((set, get) => {
         if (res.message) set({ error: res.message });
       } catch (e: any) {
         set({ error: e.message });
-        get().refreshActiveJob();
+        if (get().activeJob?.id === jobId) get().refreshActiveJob();
       } finally {
         set({ timingBusy: false });
       }
@@ -1374,6 +1428,7 @@ export const useJobStore = create<JobState>((set, get) => {
       await flushAllPendingEdits();
       const { activeJob } = get();
       if (!activeJob || !search) return 0;
+      const jobId = activeJob.id;
       const opts = { ...DEFAULT_SEARCH_OPTIONS, ...(typeof options === 'boolean' ? { useRegex: options } : options) };
       const { regex, error } = buildSearchPattern(search, opts);
       if (!regex) {
@@ -1387,11 +1442,14 @@ export const useJobStore = create<JobState>((set, get) => {
       if (patches.length === 0) return 0;
       set((s) => ({ savingCount: s.savingCount + 1 }));
       try {
-        const saved = await api.updateSegments(activeJob.id, patches);
+        const saved = await api.updateSegments(jobId, patches);
         const byId = new Map(saved.map((s) => [s.id, s]));
-        patchActiveJob({
-          segments: activeJob.segments.map((s) => (s.id && byId.has(s.id) ? { ...s, ...byId.get(s.id)! } : s)),
-        });
+        const cur = get().activeJob;
+        if (cur && cur.id === jobId) {
+          patchActiveJob({
+            segments: cur.segments.map((s) => (s.id && byId.has(s.id) ? { ...s, ...byId.get(s.id)! } : s)),
+          });
+        }
         set((s) => ({ savingCount: Math.max(0, s.savingCount - 1), lastSavedAt: Date.now() }));
         scheduleHistoryRefresh();
         return patches.length;
@@ -1424,6 +1482,7 @@ export const useJobStore = create<JobState>((set, get) => {
       activeSocket = socket;
 
       socket.onopen = () => {
+        if (activeSocket !== socket) return;
         reconnectAttempts = 0;
         set({ wsConnected: true });
         // Catch up on anything missed while disconnected or while switching back to a live job
@@ -1434,6 +1493,7 @@ export const useJobStore = create<JobState>((set, get) => {
       };
 
       socket.onmessage = (event) => {
+        if (activeSocket !== socket) return;
         try {
           handleMessage(JSON.parse(event.data));
         } catch (err) {

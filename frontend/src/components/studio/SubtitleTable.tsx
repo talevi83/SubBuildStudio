@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo, useCallback, useDeferredValue } from 'react';
+import React, { useState, useRef, useMemo, useCallback, useDeferredValue, useEffect } from 'react';
 import { AlertTriangle, Check, Loader2 } from 'lucide-react';
 import { useJobStore } from '../../store/useJobStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
@@ -78,6 +78,18 @@ export const SubtitleTable: React.FC = () => {
   const [tagFilter, setTagFilter] = useState<string>('ALL');
   const [replaceResult, setReplaceResult] = useState<string | null>(null);
   const [rowsDialog, setRowsDialog] = useState(false);
+  const replaceResultTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (replaceResultTimerRef.current) clearTimeout(replaceResultTimerRef.current);
+    };
+  }, []);
+
+  const saveForJob = useCallback(
+    (segmentId: number, patch: Parameters<typeof updateSegment>[1]) => updateSegment(segmentId, patch, jobId),
+    [updateSegment, jobId]
+  );
   const activeRowRef = useRef<HTMLTableRowElement | null>(null);
 
   const segments = useMemo(
@@ -185,7 +197,11 @@ export const SubtitleTable: React.FC = () => {
 
   const showReplaceResult = (message: string) => {
     setReplaceResult(message);
-    setTimeout(() => setReplaceResult(null), 3000);
+    if (replaceResultTimerRef.current) clearTimeout(replaceResultTimerRef.current);
+    replaceResultTimerRef.current = setTimeout(() => {
+      replaceResultTimerRef.current = null;
+      setReplaceResult(null);
+    }, 3000);
   };
 
   const translateRows = (opts: RowTranslateOptions) => {
@@ -511,7 +527,7 @@ export const SubtitleTable: React.FC = () => {
                       maxCps={maxCps}
                       speakers={speakers}
                       onSelect={onSelect}
-                      onSave={updateSegment}
+                      onSave={saveForJob}
                       rowRef={isActive ? activeRowRef : undefined}
                       checked={checked.has(seg.id ?? -1)}
                       onCheck={canSelect ? handleCheck : undefined}

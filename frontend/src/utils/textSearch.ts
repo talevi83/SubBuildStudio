@@ -17,6 +17,9 @@ const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * One global RegExp for the search text, or the error of an invalid regular expression.
  * A regex written as /pattern/flags keeps its own flags (g is always added).
  */
+const MAX_REGEX_LENGTH = 200;
+const NESTED_QUANTIFIER_RE = /\([^)]*[+*?][^)]*\)[+*{]/;
+
 export function buildSearchPattern(
   term: string,
   options: SearchOptions
@@ -31,6 +34,14 @@ export function buildSearchPattern(
   } else {
     source = options.useRegex ? term : escapeRegExp(term);
     flags = options.matchCase ? '' : 'i';
+  }
+  if (options.useRegex) {
+    if (source.length > MAX_REGEX_LENGTH) {
+      return { regex: null, error: `Regex pattern is too long (max ${MAX_REGEX_LENGTH} chars)` };
+    }
+    if (NESTED_QUANTIFIER_RE.test(source)) {
+      return { regex: null, error: 'Nested quantifiers are blocked to prevent browser freeze' };
+    }
   }
   if (options.wholeWord) {
     // \b only knows ASCII letters; these look-arounds also treat Hebrew letters as word characters

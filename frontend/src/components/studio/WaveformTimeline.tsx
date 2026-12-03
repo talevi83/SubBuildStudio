@@ -133,7 +133,8 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
     jobId: string;
     data: WaveformData | null;
     error: boolean;
-  }>({ jobId: '', data: null, error: false });
+    loading: boolean;
+  }>({ jobId: '', data: null, error: false, loading: false });
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -153,13 +154,14 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
   useEffect(() => {
     if (!visible || !jobId || !audioReady) return;
     let cancelled = false;
+    setWaveformState((prev) => ({ jobId, data: prev.jobId === jobId ? prev.data : null, error: false, loading: true }));
     api
       .getWaveform(jobId)
       .then((data) => {
-        if (!cancelled) setWaveformState({ jobId, data, error: false });
+        if (!cancelled) setWaveformState({ jobId, data, error: false, loading: false });
       })
       .catch(() => {
-        if (!cancelled) setWaveformState({ jobId, data: null, error: true });
+        if (!cancelled) setWaveformState({ jobId, data: null, error: true, loading: false });
       });
     return () => {
       cancelled = true;
@@ -168,7 +170,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = ({ jobId, curre
 
   const waveform = waveformState.jobId === jobId ? waveformState.data : null;
   const waveformError = waveformState.jobId === jobId ? waveformState.error : false;
-  const loadingWaveform = visible && audioReady && waveformState.jobId !== jobId;
+  const loadingWaveform = visible && audioReady && (waveformState.jobId !== jobId || waveformState.loading);
 
   const segments = useMemo(
     () =>

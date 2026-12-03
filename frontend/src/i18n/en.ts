@@ -523,6 +523,7 @@ export const en = {
     selectAllShown: 'Select all displayed subtitles ({count})',
     deselectAllShown: 'Deselect displayed subtitles',
     deleteSelectedRows: 'Delete selected ({count})',
+    timeOverlap: 'Time overlaps an adjacent subtitle',
     retranslateRows: 'Re-translate with a note…',
     toWoman: 'Speaking to a woman',
     toMan: 'Speaking to a man',

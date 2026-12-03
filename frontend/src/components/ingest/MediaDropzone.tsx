@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, UploadCancelled } from '../../services/api';
 import { useJobStore } from '../../store/useJobStore';
 import { useT } from '../../i18n';
@@ -30,6 +30,12 @@ export const MediaDropzone: React.FC = () => {
   const pathInputRef = useRef<HTMLInputElement | null>(null);
   const [pasteMenu, setPasteMenu] = useState<{ x: number; y: number } | null>(null);
   const closePasteMenu = useCallback(() => setPasteMenu(null), []);
+
+  useEffect(() => {
+    return () => {
+      uploadAbort.current?.abort();
+    };
+  }, []);
 
   const probePathDirectly = async (rawPath: string, append = false) => {
     const cleaned = rawPath.trim().replace(/^["']+|["']+$/g, '');

@@ -523,6 +523,7 @@ export const he: Messages = {
     clearSelection: 'נקה',
     selectRow: 'בחר כתובית זו',
     selectAllShown: 'סמן את כל הכתוביות המוצגות ({count})',
+    timeOverlap: 'הזמן חופף לכתובית סמוכה',
     deselectAllShown: 'בטל סימון של הכתוביות המוצגות',
     deleteSelectedRows: 'מחק מסומנות ({count})',
     retranslateRows: 'תרגם מחדש עם הערה…',

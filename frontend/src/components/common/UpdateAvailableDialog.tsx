@@ -84,7 +84,17 @@ export const UpdateAvailableDialog: React.FC = () => {
     writeSkipped(status.latest_version);
     close();
   };
-  const downloadUrl = status.download_url || WEBSITE_URL;
+  const safeHttpsUrl = (raw?: string | null): string | null => {
+    if (!raw) return null;
+    try {
+      const parsed = new URL(raw);
+      return parsed.protocol === 'https:' ? parsed.toString() : null;
+    } catch {
+      return null;
+    }
+  };
+  const releaseUrl = safeHttpsUrl(status.release_url);
+  const downloadUrl = safeHttpsUrl(status.download_url) || WEBSITE_URL;
 
   return (
     <div className="fixed inset-0 z-[55] flex items-center justify-center bg-black/60 p-4" onClick={close}>
@@ -149,9 +159,9 @@ export const UpdateAvailableDialog: React.FC = () => {
             </button>
           </div>
           <div className="flex flex-wrap gap-2">
-            {status.release_url && (
+            {releaseUrl && (
               <a
-                href={status.release_url}
+                href={releaseUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="update-dialog-release-page"
