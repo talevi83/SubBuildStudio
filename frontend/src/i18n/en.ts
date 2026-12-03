@@ -404,6 +404,7 @@ export const en = {
     play: 'Play (Space)',
     pause: 'Pause (Space)',
     back3: 'Jump back 3 seconds',
+    forward3: 'Jump forward 3 seconds',
     seek: 'Seek',
     shortcuts: 'Keyboard shortcuts',
     fullscreen: 'Fullscreen (F)',

@@ -113,6 +113,10 @@ describe('Studio UX enhancements', () => {
     const video = container.querySelector('video') as HTMLVideoElement;
     expect(video).toBeTruthy();
 
+    const forward3Btn = screen.getByTestId('player-forward3-btn');
+    fireEvent.click(forward3Btn);
+    expect(video.currentTime).toBe(3);
+
     const speedBtn = screen.getByTestId('player-speed-btn');
     expect(speedBtn.textContent).toBe('1×');
     fireEvent.click(speedBtn);

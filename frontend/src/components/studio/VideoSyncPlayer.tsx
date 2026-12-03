@@ -9,7 +9,7 @@ import { findActiveWordIndex, resolveDisplayWords } from '../../utils/wordTiming
 import { useT } from '../../i18n';
 import { WaveformTimeline } from './WaveformTimeline';
 import { SubtitleStylePopover } from './SubtitleStylePopover';
-import { Film, Play, Pause, RotateCcw, Maximize, Minimize, AlertTriangle, Keyboard, Palette, Volume2, VolumeX, Repeat } from 'lucide-react';
+import { Film, Play, Pause, RotateCcw, RotateCw, Maximize, Minimize, AlertTriangle, Keyboard, Palette, Volume2, VolumeX, Repeat } from 'lucide-react';
 
 const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -645,6 +645,15 @@ export const VideoSyncPlayer: React.FC = () => {
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span className="text-[10px] font-mono">-3s</span>
+        </button>
+        <button
+          onClick={() => seekBy(3)}
+          className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition-colors cursor-pointer text-xs flex items-center gap-1 px-2"
+          title={t('player.forward3')}
+          data-testid="player-forward3-btn"
+        >
+          <span className="text-[10px] font-mono">+3s</span>
+          <RotateCw className="w-3.5 h-3.5" />
         </button>
 
         <input

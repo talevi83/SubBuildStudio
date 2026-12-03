@@ -406,6 +406,7 @@ export const he: Messages = {
     play: 'נגן (רווח)',
     pause: 'עצור (רווח)',
     back3: 'אחורה 3 שניות',
+    forward3: 'קדימה 3 שניות',
     seek: 'מיקום',
     shortcuts: 'קיצורי מקלדת',
     fullscreen: 'מסך מלא (F)',
