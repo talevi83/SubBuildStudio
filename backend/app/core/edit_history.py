@@ -67,6 +67,9 @@ class HistoryError(Exception):
     """A restore that can't be done (unknown entry, job busy); the message is shown to the user."""
 
 
+_IN_CHUNK = 500
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -228,7 +231,11 @@ def _apply(session: Session, job: Job, entry: JobHistoryEntry) -> None:
     snapshot = _decode(entry.snapshot)
     # An id freed by an undo may have been reused by another job meanwhile: those rows get a new id
     wanted = [s["id"] for s in snapshot if s.get("id") is not None]
-    taken = set(session.exec(select(SubtitleSegmentRecord.id).where(SubtitleSegmentRecord.id.in_(wanted))).all()) if wanted else set()
+    taken: set = set()
+    # In chunks: one "IN (...)" with tens of thousands of ids is over SQLite's variable limit
+    for i in range(0, len(wanted), _IN_CHUNK):
+        chunk = wanted[i : i + _IN_CHUNK]
+        taken.update(session.exec(select(SubtitleSegmentRecord.id).where(SubtitleSegmentRecord.id.in_(chunk))).all())
     for data in snapshot:
         fields = {k: v for k, v in data.items() if k in SNAPSHOT_FIELDS}
         if fields.get("id") in taken:

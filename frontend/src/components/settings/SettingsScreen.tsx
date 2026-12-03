@@ -18,6 +18,8 @@ import { WatchFoldersSection } from './WatchFoldersSection';
 import { useReportStore } from '../../store/useReportStore';
 import { openGpuLibsDialog } from '../../utils/gpuLibs';
 import { ApiKeySection } from './ApiKeySection';
+import { BackupsSection } from './BackupsSection';
+import { EditorSection } from './EditorSection';
 import {
   ArrowLeft, AlertTriangle, Brain, Bug, ChevronDown, ChevronUp, Coins, Lightbulb, Moon, RefreshCw, Sun, Save, Loader2, Check, ExternalLink, PlugZap, CheckCircle2, XCircle,
   Hourglass, ScrollText, Stethoscope, Download, Cpu, Terminal, Sparkles,
@@ -1515,6 +1517,11 @@ export const SettingsScreen: React.FC = () => {
       {(activeNav === 'all' || activeNav === 'system') && <NotificationsSection />}
 
       {(activeNav === 'all' || activeNav === 'system') && <WatchFoldersSection />}
+
+      {(activeNav === 'all' || activeNav === 'system') && <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <div className="lg:col-span-4"><EditorSection /></div>
+        <div className="lg:col-span-8"><BackupsSection /></div>
+      </div>}
 
       {/* Row 4: 2-Column Bento Grid — Storage (left) & Diagnostics + Feedback (right) */}
       {(activeNav === 'all' || activeNav === 'system') && <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">

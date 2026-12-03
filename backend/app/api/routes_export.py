@@ -1,5 +1,6 @@
 import asyncio
 import io
+import uuid
 import json
 import os
 import zipfile
@@ -80,9 +81,10 @@ def bulk_save_next_to_video(req: BulkExportRequest):
                 skipped_count += 1
                 continue
             use_translated, apply_rtl = _effective_export_flags(job, req)
-            target = folder / _build_filename(job, use_translated, req.format)
+            target = folder / _build_filename(job, use_translated, req.format, video=video_path)
             if target.exists() and not req.overwrite:
-                items.append(BulkSaveItemResult(job_id=jid, file_name=job.file_name, saved=False, path=str(target), reason="File already exists"))
+                items.append(BulkSaveItemResult(job_id=jid, file_name=job.file_name, saved=False, path=str(target),
+                                                reason="File already exists", exists=True))
                 skipped_count += 1
                 continue
             data = _render(job, use_translated, apply_rtl, None, req.format)
@@ -100,6 +102,19 @@ def bulk_save_next_to_video(req: BulkExportRequest):
             skipped_count += 1
 
     return BulkSaveNextToVideoResponse(saved_count=saved_count, skipped_count=skipped_count, items=items)
+
+
+def _unique_archive_name(stem: str, suffix: str, used: set) -> str:
+    """"Movie" + ".he.srt" -> "Movie (2).he.srt" when the name is taken (case-insensitive, like
+    Windows): the number goes before the language code, so players still read ".he" as the language."""
+    name = f"{stem}{suffix}"
+    if name.lower() not in used:
+        return name
+    for n in range(2, 10_000):
+        candidate = f"{stem} ({n}){suffix}"
+        if candidate.lower() not in used:
+            return candidate
+    return f"{stem} ({uuid.uuid4().hex[:8]}){suffix}"
 
 
 @router.post("/bulk-export-zip")
@@ -122,12 +137,9 @@ def bulk_export_zip(req: BulkExportRequest):
                     continue
                 use_translated, apply_rtl = _effective_export_flags(job, req)
                 raw_name = _build_filename(job, use_translated, req.format)
-                arc_name = raw_name
-                if arc_name in used_names:
-                    stem = Path(raw_name).stem
-                    suffix = Path(raw_name).suffix
-                    arc_name = f"{stem}_{jid[:6]}{suffix}"
-                used_names.add(arc_name)
+                stem = safe_basename(Path(job.file_name).stem, fallback="subtitles")
+                arc_name = _unique_archive_name(stem, raw_name[len(stem):], used_names)
+                used_names.add(arc_name.lower())
                 data = _render(job, use_translated, apply_rtl, None, req.format)
                 zf.writestr(arc_name, data)
                 added += 1
@@ -147,13 +159,17 @@ def _lang_code(language: Optional[str]) -> Optional[str]:
     return language_code(language)
 
 
-def _build_filename(job: Job, use_translated: bool, ext: str, bilingual: bool = False) -> str:
+def _build_filename(job: Job, use_translated: bool, ext: str, bilingual: bool = False,
+                    video: Optional[Path] = None) -> str:
+    """Movie.he.srt. With `video` (saving into the video's folder) the name follows that file, so
+    players pick the subtitles up even when the project was renamed, relinked or imported."""
     code = _lang_code(job.target_language if use_translated else job.effective_source_language)
     if bilingual:
         suffix = f".{code}.dual.{ext}" if code else f".dual.{ext}"
     else:
         suffix = f".{code}.{ext}" if code else f".{ext}"
-    return f"{safe_basename(Path(job.file_name).stem, fallback='subtitles')}{suffix}"
+    stem = video.stem if video is not None else Path(job.file_name).stem
+    return f"{safe_basename(stem, fallback='subtitles')}{suffix}"
 
 
 def _attachment_headers(filename: str) -> dict:
@@ -446,7 +462,7 @@ def save_next_to_video(job_id: str, req: SaveNextToVideoRequest, session: Sessio
         if not folder.is_dir():
             raise HTTPException(status_code=404, detail=f"The video's folder no longer exists: {folder}")
 
-        target = folder / _build_filename(job, req.use_translated, req.format)
+        target = folder / _build_filename(job, req.use_translated, req.format, video=video_path)
         exists = target.exists()
         if exists and not req.overwrite:
             return SaveNextToVideoResponse(saved=False, path=str(target), exists=True)
@@ -482,7 +498,7 @@ def auto_save_job_srt(job_id: str) -> Optional[str]:
         if not folder.is_dir():
             raise FileNotFoundError(f"Video folder not found: {folder}")
         use_translated = bool(job.enable_translation and any(seg.translated_text for seg in job.segments))
-        target = folder / _build_filename(job, use_translated, "srt")
+        target = folder / _build_filename(job, use_translated, "srt", video=vp)
         data = _render(job, use_translated, apply_rtl=True, max_chars_per_line=None, fmt="srt")
 
     tmp = target.with_name(f".{target.name}.subbuild-tmp")

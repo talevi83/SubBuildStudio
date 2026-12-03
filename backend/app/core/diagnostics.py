@@ -29,14 +29,21 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _USER_DIRS = re.compile(r"(?i)((?:[a-z]:)?[\\/](?:users|home)[\\/])[^\\/\s\"']+")
 
 
-def redact(text: str, extra_secrets: Optional[List[str]] = None) -> str:
-    """Remove secrets, e-mail addresses and the user name in paths from `text`."""
+def redact_secrets(text: str, extra_secrets: Optional[List[str]] = None) -> str:
+    """Remove API keys and tokens from `text` (and nothing else: paths and names stay readable).
+    Also used by every log handler, so a key in a request URL never reaches a log file."""
     out = text or ""
     for secret in extra_secrets or ():
         if secret and len(secret) >= 8:
             out = out.replace(secret, "<redacted>")
     for pattern in _SECRET_PATTERNS:
         out = pattern.sub(lambda m: (m.group(1) if m.groups() else "") + "<redacted>", out)
+    return out
+
+
+def redact(text: str, extra_secrets: Optional[List[str]] = None) -> str:
+    """Remove secrets, e-mail addresses and the user name in paths from `text`."""
+    out = redact_secrets(text, extra_secrets)
     out = _EMAIL.sub("<email>", out)
     home = str(Path.home())
     if len(home) > 3:

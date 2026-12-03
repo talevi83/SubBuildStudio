@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import os
 import threading
 import time
 from datetime import datetime, timezone
@@ -128,18 +129,56 @@ def spawn_background(coro: Coroutine[Any, Any, Any]) -> asyncio.Task:
     return task
 
 
-def recover_interrupted_jobs() -> int:
+# Projects that were waiting their turn when the app stopped: started again by resume_queued_jobs()
+_resumable: Dict[str, List[str]] = {"full": [], "sync": [], "copies": []}
+
+
+def _queue_resume_enabled() -> bool:
+    return os.environ.get("SUBBUILD_DISABLE_QUEUE_RESUME") != "1"
+
+
+def _waiting_kind(job: Job) -> Optional[str]:
+    """"full" / "sync" for a project that never got past the queue, "copies" for a language copy
+    still waiting to be translated, None for a run that was really interrupted mid-way."""
+    if job.status not in (JobStatus.QUEUED, JobStatus.IDLE):
+        return None
+    if not job.segments:
+        return "sync" if job.job_kind == "sync" else "full"
+    if (
+        job.status == JobStatus.QUEUED
+        and job.enable_translation
+        and not job.progress_percent
+        and all(not seg.translated_text for seg in job.segments)
+    ):
+        return "copies"  # made by language_copies.create_language_copies, translation not started
+    return None
+
+
+def recover_interrupted_jobs(resume: Optional[bool] = None) -> int:
     """
     Fix up jobs left in a non-terminal state by a crash or restart. Must be called on
-    startup, before any new pipeline is launched. Jobs that already have subtitles
-    (interrupted while translating) are kept usable; others are marked FAILED.
+    startup, before any new pipeline is launched. Projects that were still waiting in the queue
+    stay QUEUED and are started again by resume_queued_jobs() (unless `resume` is False /
+    SUBBUILD_DISABLE_QUEUE_RESUME=1). Jobs that already have subtitles (interrupted while
+    translating) are kept usable; others are marked FAILED.
     Returns the number of recovered jobs.
     """
+    if resume is None:
+        resume = _queue_resume_enabled()
+    for ids in _resumable.values():
+        ids.clear()
     with Session(engine) as session:
         stale = session.exec(select(Job).where(Job.status.in_(ACTIVE_STATUSES))).all()
+        stale = sorted(stale, key=lambda j: j.created_at.replace(tzinfo=None) if j.created_at else datetime.min)
         for job in stale:
             stage = job.status.value
-            if job.segments:
+            kind = _waiting_kind(job) if resume else None
+            if kind is not None:
+                job.status = JobStatus.QUEUED
+                job.current_stage = "QUEUED"
+                job.progress_percent = 0.0
+                _resumable[kind].append(job.id)
+            elif job.segments:
                 untranslated = 0
                 if job.enable_translation:
                     for seg in job.segments:
@@ -160,6 +199,26 @@ def recover_interrupted_jobs() -> int:
             session.add(job)
         session.commit()
         return len(stale)
+
+
+def resume_queued_jobs() -> List[str]:
+    """Start the projects recover_interrupted_jobs() kept in the queue, oldest first (call from the
+    running event loop, after recovery). Returns their ids."""
+    from app.core.language_copies import translate_copies
+
+    started: List[str] = []
+    for kind in ("full", "sync"):
+        for job_id in _resumable[kind]:
+            spawn_background(PipelineOrchestrator(job_id=job_id, mode=kind).run())
+            started.append(job_id)
+    if _resumable["copies"]:
+        spawn_background(translate_copies(list(_resumable["copies"])))
+        started.extend(_resumable["copies"])
+    for ids in _resumable.values():
+        ids.clear()
+    if started:
+        logger.info(f"Resumed {len(started)} queued project(s) after a restart")
+    return started
 
 
 def _norm_text(value: Optional[str]) -> str:
@@ -717,6 +776,21 @@ class PipelineOrchestrator:
     async def _acquire_pipeline_slot(self) -> None:
         if self.mode not in ("full", "sync"):
             return
+        from app.core import queue_control
+
+        if queue_control.is_paused():
+            self._stage_progress_percent = None
+            self._update_job(status=JobStatus.QUEUED, current_stage="QUEUED", progress_percent=0.0)
+            await self._broadcast({
+                "event": "STAGE_PROGRESS",
+                "stage": JobStatus.QUEUED.value,
+                "progress_percent": 0.0,
+                "stage_progress_percent": None,
+                "message": "The queue is paused - it starts when you resume it.",
+            })
+            await queue_control.wait_until_resumed(self.cancel_event)
+            if self.cancel_flag.is_set():
+                raise PipelineCancelled()
         sem = _get_pipeline_semaphore()
         if sem.locked():
             self._stage_progress_percent = None

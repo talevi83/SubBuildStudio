@@ -606,7 +606,9 @@ class BulkExportRequest(RequestModel):
     format: Literal["srt", "vtt", "ass"] = "srt"
     use_translated: Optional[bool] = None
     apply_rtl: Optional[bool] = None
-    overwrite: bool = True
+    # A subtitle file already next to a video is only replaced when this is true (like the single
+    # "Save next to video"): the answer marks those items `exists` so the UI can ask first.
+    overwrite: bool = False
 
 
 class BulkSaveItemResult(BaseModel):
@@ -615,6 +617,7 @@ class BulkSaveItemResult(BaseModel):
     saved: bool
     path: Optional[str] = None
     reason: Optional[str] = None
+    exists: bool = False
 
 
 class BulkSaveNextToVideoResponse(BaseModel):

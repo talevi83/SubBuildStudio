@@ -4,6 +4,7 @@ import time
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
 from sqlmodel import Session, select
 from app.core.config import settings
 from app.core.database import get_session
@@ -181,3 +182,23 @@ def download_server_log():
         media_type="text/plain; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-cache"},
     )
+
+
+class QueueStateRequest(BaseModel):
+    paused: bool
+
+
+@router.get("/queue")
+def get_queue_state():
+    """Whether the project queue is paused (waiting projects don't start while it is)."""
+    from app.core import queue_control
+
+    return {"paused": queue_control.is_paused()}
+
+
+@router.put("/queue")
+def set_queue_state(req: QueueStateRequest):
+    """Pause or resume the project queue; running projects are never stopped by a pause."""
+    from app.core import queue_control
+
+    return {"paused": queue_control.set_paused(req.paused)}

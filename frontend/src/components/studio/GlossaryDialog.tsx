@@ -2,16 +2,19 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../../services/api';
 import type { Glossary, GlossaryCharacter, SpeakerProfile, SubtitleSegment } from '../../types';
 import { useT } from '../../i18n';
+import { glossaryFromCsv, glossaryToCsv, mergeCharacters, mergeTerms } from '../../utils/glossaryCsv';
 import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  Download,
   Loader2,
   Play,
   Plus,
   Search,
   Sparkles,
   Trash2,
+  Upload,
   Users,
   Volume2,
   X,
@@ -81,6 +84,31 @@ export const GlossaryDialog: React.FC<Props> = ({
   const [terms, setTerms] = useState<Term[]>(() => glossary?.terms ?? []);
   const [register, setRegister] = useState(glossary?.register_notes ?? '');
   const [saving, setSaving] = useState(false);
+  const [csvNote, setCsvNote] = useState<string | null>(null);
+
+  const exportCsv = () => {
+    const blob = new Blob([glossaryToCsv(characters, terms)], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(profile || 'glossary').replace(/[\\/:*?"<>|]+/g, '_')}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const importCsv = async (file: File) => {
+    const parsed = glossaryFromCsv(await file.text());
+    if (!parsed) {
+      setCsvNote(t('extras.glossaryImportError'));
+      return;
+    }
+    setCharacters((list) => mergeCharacters(list, parsed.characters));
+    setTerms((list) => mergeTerms(list, parsed.terms));
+    setActiveTab(parsed.characters.length > 0 || parsed.terms.length === 0 ? 'characters' : 'terms');
+    setCsvNote(t('extras.glossaryImported', { characters: parsed.characters.length, terms: parsed.terms.length }));
+  };
   const [profile, setProfile] = useState(initialProfile ?? '');
   const [profiles, setProfiles] = useState<string[]>([]);
 
@@ -730,7 +758,36 @@ export const GlossaryDialog: React.FC<Props> = ({
         </div>
 
         {/* Sticky Footer */}
-        <div className="px-5 py-3 border-t border-line bg-sunken/40 flex justify-end gap-2 flex-shrink-0">
+        <div className="px-5 py-3 border-t border-line bg-sunken/40 flex flex-wrap justify-end items-center gap-2 flex-shrink-0">
+          {csvNote && (
+            <span className="me-auto text-[11px] text-zinc-400" data-testid="glossary-csv-note" role="status">
+              {csvNote}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={exportCsv}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-zinc-300 border border-line hover:text-white cursor-pointer"
+            data-testid="glossary-export-csv"
+          >
+            <Download className="w-3 h-3" />
+            {t('extras.glossaryExportCsv')}
+          </button>
+          <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-zinc-300 border border-line hover:text-white cursor-pointer">
+            <Upload className="w-3 h-3" />
+            {t('extras.glossaryImportCsv')}
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              data-testid="glossary-import-csv"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void importCsv(file);
+              }}
+            />
+          </label>
           <button
             type="button"
             onClick={onClose}

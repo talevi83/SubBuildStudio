@@ -141,6 +141,8 @@ interface SeekRequest {
 interface JobState {
   systemInfo: SystemInfo | null;
   jobs: Job[];
+  /** The project list has been fetched at least once (empty means really empty) */
+  jobsLoaded: boolean;
   activeJob: Job | null;
   probeResult: ProbeResponse | null;
   batchProbes: ProbeResponse[];
@@ -472,6 +474,7 @@ export const useJobStore = create<JobState>((set, get) => {
   return {
     systemInfo: null,
     jobs: [],
+    jobsLoaded: false,
     activeJob: null,
     probeResult: null,
     batchProbes: [],
@@ -725,7 +728,7 @@ export const useJobStore = create<JobState>((set, get) => {
     fetchJobs: async () => {
       try {
         const jobs = await api.listJobs();
-        set({ jobs });
+        set({ jobs, jobsLoaded: true });
       } catch (e) {
         console.error('Failed to list jobs:', e);
       }

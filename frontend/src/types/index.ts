@@ -451,6 +451,8 @@ export interface BulkSaveItemResult {
   saved: boolean;
   path?: string | null;
   reason?: string | null;
+  /** A subtitle file with this name is already next to the video (not replaced without asking) */
+  exists?: boolean;
 }
 
 export interface BulkSaveNextToVideoResult {
@@ -895,3 +897,15 @@ export interface WaveformData {
   peaks: number[];
 }
 
+export interface DatabaseBackup {
+  name: string;
+  bytes: number;
+  created_at: string;
+}
+
+export interface BackupsState {
+  backups: DatabaseBackup[];
+  /** A backup chosen to be restored on the next start */
+  pending_restore: string | null;
+  keep: number;
+}

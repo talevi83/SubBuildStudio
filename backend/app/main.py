@@ -26,7 +26,7 @@ from app.core.ws_manager import ws_manager
 from app.core.updater import read_version_file
 from app.api import routes_system, routes_media, routes_jobs, routes_export, routes_settings, routes_glossary, routes_storage, routes_history
 from app.api import routes_creator, routes_projects, routes_translation_memory, routes_watch
-from app.pipeline.orchestrator import recover_interrupted_jobs
+from app.pipeline.orchestrator import recover_interrupted_jobs, resume_queued_jobs
 
 from app.core.job_logging import setup_logging
 
@@ -38,6 +38,12 @@ logger = logging.getLogger("subbuild")
 async def lifespan(app: FastAPI):
     """Application startup and shutdown events."""
     logger.info("Initializing SubBuild Studio Database...")
+    try:
+        from app.core.db_backup import apply_pending_restore
+
+        apply_pending_restore()  # a restore chosen in Settings, before anything opens the database
+    except Exception as e:
+        logger.error(f"Could not restore the database backup: {e}")
     init_db()
     try:
         from app.core.provider_keys import encrypt_vault_at_rest
@@ -51,9 +57,18 @@ async def lifespan(app: FastAPI):
         migrate_env_google_key()  # GEMINI_API_KEY out of the plain-text .env, into the vault
     except Exception as e:  # never block startup; the key keeps working from .env
         logger.warning(f"Could not move GEMINI_API_KEY into the key vault: {e}")
+    try:
+        from app.core.job_logging import scrub_existing_logs
+
+        scrubbed = scrub_existing_logs()
+        if scrubbed:
+            logger.info(f"Removed API keys from {scrubbed} old log file(s)")
+    except Exception as e:
+        logger.warning(f"Could not scrub old log files: {e}")
     recovered = recover_interrupted_jobs()
     if recovered:
         logger.warning(f"Recovered {recovered} job(s) interrupted by a restart.")
+    resume_queued_jobs()  # projects that were waiting in the queue start again
     try:
         cleanup_storage()
     except Exception as e:  # never block startup on housekeeping
@@ -82,7 +97,16 @@ async def lifespan(app: FastAPI):
 
     if os.environ.get("SUBBUILD_DISABLE_WATCH") != "1":
         watch_service.start()  # new videos in watch folders become projects
+    backup_task = None
+    if os.environ.get("SUBBUILD_DISABLE_DB_BACKUP") != "1":
+        import asyncio as _asyncio
+
+        from app.core.db_backup import run_periodic_backups
+
+        backup_task = _asyncio.create_task(run_periodic_backups())
     yield
+    if backup_task is not None:
+        backup_task.cancel()
     await watch_service.stop()
     if discovery_task is not None and not discovery_task.done():
         discovery_task.cancel()

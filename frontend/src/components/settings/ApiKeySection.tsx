@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useJobStore } from '../../store/useJobStore';
+import { useUiStore } from '../../store/useUiStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useT } from '../../i18n';
 import type { MessageKey } from '../../i18n';
@@ -441,6 +442,11 @@ const OLLAMA_DOWNLOAD_URL = 'https://ollama.com/download';
 export const FirstRunApiKeyModal: React.FC = () => {
   const t = useT();
   const systemInfo = useJobStore((s) => s.systemInfo);
+  // The welcome tour comes first; this dialog follows it (it says so on its "Translation" step)
+  const tourOpen = useUiStore((s) => s.tourOpen);
+  const onboardingDone = useUiStore((s) => s.onboardingDone);
+  const existingUser = useJobStore((s) => s.jobsLoaded && s.jobs.length > 0);
+  const tourShowing = tourOpen || (!onboardingDone && !existingUser);
   const fetchSystemInfo = useJobStore((s) => s.fetchSystemInfo);
   const loadSettings = useSettingsStore((s) => s.load);
 
@@ -455,7 +461,7 @@ export const FirstRunApiKeyModal: React.FC = () => {
   // dialog open to show it until the user continues.
   const [notice, setNotice] = useState<string | null>(null);
 
-  if (!systemInfo || dismissed) return null;
+  if (!systemInfo || dismissed || tourShowing) return null;
   if ((systemInfo.is_gemini_configured || systemInfo.is_ai_configured) && !notice) return null;
 
   const isOllama = provider === 'ollama';
