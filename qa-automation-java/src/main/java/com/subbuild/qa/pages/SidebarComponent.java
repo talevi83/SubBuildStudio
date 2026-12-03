@@ -58,6 +58,10 @@ public class SidebarComponent extends BasePage {
         waitVisible(By.cssSelector("[data-testid='sidebar-select-" + jobId + "']"));
     }
 
+    public void waitForJobCardHidden(String jobId) {
+        waitInvisible(By.cssSelector("[data-testid='sidebar-select-" + jobId + "']"));
+    }
+
     public void deleteAllViaClearAll() {
         click(CLEAR_ALL_BTN);
         acceptConfirmDialog();

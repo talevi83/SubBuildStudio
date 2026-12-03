@@ -5,6 +5,7 @@ import { PipelineConfig } from '../components/ingest/PipelineConfig';
 import { ExportToolbar } from '../components/studio/ExportToolbar';
 import { VideoSyncPlayer } from '../components/studio/VideoSyncPlayer';
 import { SubtitleTable } from '../components/studio/SubtitleTable';
+import { api } from '../services/api';
 import { useJobStore } from '../store/useJobStore';
 import { useUiStore } from '../store/useUiStore';
 import type { Job, ProbeResponse, SystemInfo } from '../types';
@@ -86,7 +87,18 @@ describe('Hebrew-to-Hebrew creator & original RTL support', () => {
     cleanup();
     vi.restoreAllMocks();
     localStorage.clear();
+    vi.spyOn(api, 'listGlossaryProfiles').mockResolvedValue([]);
+    vi.spyOn(api, 'getLatestEmbedVideo').mockResolvedValue({ state: 'idle' } as any);
+    vi.spyOn(api, 'getWaveform').mockResolvedValue({ job_id: 'job_he1', peaks_per_second: 50, duration: 60, peaks: [0.1] });
     useUiStore.setState({ language: 'en', shortcutsOpen: false });
+    useJobStore.getState().updatePipelineConfig({
+      source_language: 'auto',
+      target_language: 'Hebrew',
+      whisper_model: 'medium',
+      transcription_provider: 'faster_whisper',
+      vocal_isolation: false,
+      enable_translation: true,
+    });
     useJobStore.setState({
       systemInfo: sysInfo,
       probeResult: probe,

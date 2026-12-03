@@ -116,6 +116,7 @@ def test_subtitle_on_top_of_kept_dialogue_is_dropped_and_edges_dont_overlap():
     spoken = [_seg(8.0, 12.0, "English line."), _seg(18.9, 21.0, "Right after.")]
     ocr = [_seg(8.5, 11.5, "Stray subtitle", "FOREIGN"), _seg(14.0, 19.2, "Last foreign line.", "FOREIGN")]
     merged = merge_foreign(spoken, [SPAN], ocr, [], min_gap=0.084)
+    assert len(merged) == 3
     assert "Stray subtitle" not in [m["original_text"] for m in merged]
     for a, b in zip(merged, merged[1:]):
         assert b["start_time"] >= a["end_time"] + 0.08

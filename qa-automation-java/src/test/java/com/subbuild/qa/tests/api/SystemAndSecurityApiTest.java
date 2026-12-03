@@ -118,5 +118,19 @@ class SystemAndSecurityApiTest extends BaseApiTest {
         assertTrue(total > 0.0, "Total estimated cost should be positive");
         assertNotNull(res.jsonPath().getMap("stages.translation"));
         assertNotNull(res.jsonPath().getMap("stages.onscreen"));
+        if (costSaver) {
+            Response baselineRes = api.estimateCost(Map.of(
+                    "duration_seconds", durationSeconds,
+                    "enable_translation", true,
+                    "detect_onscreen_text", true,
+                    "cost_saver_mode", false
+            ));
+            assertEquals(200, baselineRes.statusCode());
+            double baselineVision = baselineRes.jsonPath().getDouble("stages.onscreen.cost_usd");
+            double saverVision = res.jsonPath().getDouble("stages.onscreen.cost_usd");
+            assertTrue(saverVision < baselineVision, "Cost-Saver should strictly reduce vision cost");
+            assertTrue(total < baselineRes.jsonPath().getDouble("total_cost_usd"),
+                    "Cost-Saver should strictly reduce total cost");
+        }
     }
 }

@@ -52,9 +52,9 @@ public class StudioEditorPage extends BasePage {
     private static final By GLOSSARY_CHAR_GENDERS = By.cssSelector("[data-testid='glossary-char-gender']");
 
     private static final By SEARCH_INPUT = By.cssSelector("input[placeholder*='Search'], input[placeholder*='חיפוש']");
-    private static final By REPLACE_INPUT = By.cssSelector("input[placeholder*='Replace'], input[placeholder*='החלפה']");
+    private static final By REPLACE_INPUT = By.cssSelector("input[placeholder*='Replace'], input[placeholder*='החלף']");
     private static final By REPLACE_COL_SELECT = By.xpath(
-            "//input[contains(@placeholder,'Replace') or contains(@placeholder,'החלפה')]/ancestor::div[contains(@class,'flex items-center gap-2')][1]/select");
+            "//input[contains(@placeholder,'Replace') or contains(@placeholder,'החלף')]/ancestor::div[contains(@class,'flex items-center gap-2')][1]/select");
     private static final By REPLACE_ALL_BTN = By.cssSelector("[data-testid='replace-all']");
     // "Replace all" first shows the lines that will change; nothing is saved until this is clicked
     private static final By REPLACE_PREVIEW = By.cssSelector("[data-testid='replace-preview']");
@@ -276,7 +276,7 @@ public class StudioEditorPage extends BasePage {
     }
 
     public boolean isActiveFiltersBarVisible() {
-        return !driver.findElements(ACTIVE_FILTERS_BAR).isEmpty();
+        return isDisplayedQuick(ACTIVE_FILTERS_BAR, Duration.ofSeconds(3));
     }
 
     public StudioEditorPage resetActiveFilters() {

@@ -604,6 +604,7 @@ describe('Multi-Provider AI Settings & Key Vault UI', () => {
 
     fireEvent.click(view.getByTestId('apply-update-btn'));
     await waitFor(() => expect(applySpy).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(view.getByTestId('update-status-text').textContent).toContain('v1.6.0'));
+    await waitFor(() => expect(view.getByTestId('update-status-text').textContent).toContain('def5678'));
+    expect(view.queryByTestId('apply-update-btn')).toBeNull();
   });
 });

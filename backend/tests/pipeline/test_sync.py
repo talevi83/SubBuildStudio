@@ -461,7 +461,7 @@ def test_sync_job_uses_burned_in_subtitles(tmp_path, monkeypatch):
     report = done["sync_report"]
     assert report["reference"]["source"] == "burned_in", report
     assert report["methods"].get("burned_in", 0) >= len(UTTERANCES) - 1
-    for seg, ((a, b), _) in zip(done["segments"], shown):
+    for seg, ((a, b), _) in zip(done["segments"], shown, strict=True):
         assert abs(seg["start_time"] - a) < 0.25 and abs(seg["end_time"] - b) < 0.3
 
 

@@ -45,7 +45,8 @@ class RegressionUiTest extends BaseTest {
         IngestPage ingest = openStudio();
         String errorText = ingest.probeInvalidPathExpectError(sampleSrtPath.toString());
 
-        assertTrue(errorText.contains("Unsupported") || !errorText.isBlank());
+        assertTrue(errorText.contains("Unsupported") && errorText.contains(".srt"),
+                "Unexpected error banner: " + errorText);
         assertFalse(ingest.isLaunchButtonPresent(), "Launch button must not render for invalid media");
     }
 
@@ -124,6 +125,7 @@ class RegressionUiTest extends BaseTest {
         HelpPage help = openStudio().sidebar().openHelp();
         assertEquals(8, help.getFaqCount());
         help.toggleFaqItem(1);
+        assertTrue(help.isFaqAnswerVisible(1), "FAQ item #1 answer panel should expand after clicking");
         IngestPage back = help.backToStudio();
         assertEquals("transcribe", back.getSelectedMode());
     }
@@ -230,9 +232,9 @@ class RegressionUiTest extends BaseTest {
         ingest.sidebar().waitForJobCard(jobId);
 
         ingest.sidebar().filterProjects("nonexistent-project-filter-xyz");
-        assertFalse(ingest.sidebar().hasJobCard(jobId));
+        ingest.sidebar().waitForJobCardHidden(jobId);
         ingest.sidebar().clearProjectFilter();
-        assertTrue(ingest.sidebar().hasJobCard(jobId));
+        ingest.sidebar().waitForJobCard(jobId);
 
         ingest.sidebar().filterByStatus("COMPLETED");
         assertTrue(ingest.sidebar().hasJobCard(jobId));

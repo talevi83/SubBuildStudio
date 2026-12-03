@@ -43,6 +43,10 @@ describe('Transcription Context / Glossary / Names UI', () => {
       enable_translation: false,
       initial_prompt: '',
       context_notes: '',
+      transcription_provider: 'faster_whisper',
+      vocal_isolation: false,
+      whisper_model: 'medium',
+      comms_boost: false,
     });
   });
 

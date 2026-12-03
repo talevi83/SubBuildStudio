@@ -36,6 +36,15 @@ class RegressionApiTest extends BaseApiTest {
     @AfterEach
     void cleanupJobs() {
         api.deleteAllJobs();
+        List<Map<String, Object>> keys = api.listProviderKeys().jsonPath().getList("keys");
+        if (keys != null) {
+            for (Map<String, Object> k : keys) {
+                Object id = k.get("id");
+                if (id != null) {
+                    api.deleteProviderKey(String.valueOf(id));
+                }
+            }
+        }
     }
 
     @Test

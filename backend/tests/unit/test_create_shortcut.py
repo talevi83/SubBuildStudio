@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 # Add packaging directory to sys.path so we can import create_shortcut
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "packaging"))
@@ -70,10 +72,8 @@ def test_install_macos_app(tmp_path: Path):
     assert not app_bundle.exists()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows shortcut test")
 def test_install_and_remove_windows_shortcut(tmp_path: Path):
-    if sys.platform != "win32":
-        return
-
     desktop_dir = tmp_path / "Desktop"
     shortcut_path = create_shortcut.install_windows_shortcut(
         repo_root=REPO_ROOT,

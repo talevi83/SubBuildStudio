@@ -9,7 +9,7 @@ def test_frame_times_stay_inside_span_and_cap_long_spans():
 
 def test_frame_times_never_negative_and_handles_tiny_span():
     ts = frame_times(-2.0, -1.9)
-    assert all(t >= 0 for t in ts)
+    assert len(ts) == 3 and all(t >= 0 for t in ts)
 
 
 def test_guess_defaults_to_unknown():

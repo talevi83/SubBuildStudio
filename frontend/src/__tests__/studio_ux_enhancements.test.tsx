@@ -89,7 +89,18 @@ describe('Studio UX enhancements', () => {
       shortcutsOpen: false,
       studioSplitRatio: DEFAULT_STUDIO_SPLIT_RATIO,
     });
-    useSettingsStore.setState({ settings: null });
+    useSettingsStore.setState({
+      settings: null,
+      catalog: [],
+      providers: {},
+      keys: [],
+      pricingChecked: '',
+      pricingSource: '',
+      loaded: false,
+      refreshing: false,
+      error: null,
+    });
+    useJobStore.getState().disconnectWebSocket();
     useJobStore.setState({
       systemInfo: sysInfo,
       jobs: [],
@@ -98,9 +109,13 @@ describe('Studio UX enhancements', () => {
       problemFilter: 'NONE',
       speakerFilter: 'ALL',
     });
+    vi.spyOn(api, 'getHistory').mockResolvedValue({ cursor: null, can_undo: false, can_redo: false, entries: [] });
+    vi.spyOn(api, 'getWaveform').mockResolvedValue({ job_id: 'job_ux', peaks_per_second: 50, duration: 60, peaks: [0.2] });
+    vi.spyOn(useJobStore.getState(), 'connectWebSocket').mockImplementation(() => {});
   });
 
   afterEach(() => {
+    useJobStore.getState().disconnectWebSocket();
     cleanup();
   });
 
@@ -209,22 +224,30 @@ describe('Studio UX enhancements', () => {
     vi.spyOn(api, 'getUpdateStatus').mockResolvedValue({ update_available: false } as any);
     vi.spyOn(api, 'getSettings').mockResolvedValue({
       settings: {
-        translation: { provider: 'gemini', model: 'gemini-3-flash-preview' },
-        glossary: { provider: 'gemini', model: 'gemini-3-flash-preview' },
-        vision: { provider: 'gemini', model: 'gemini-3-flash-preview' },
-        speaker: { provider: 'gemini', model: 'gemini-3-flash-preview' },
-      } as unknown as AppSettings,
-    } as any);
+        translation: { provider: 'google', model: 'gemini-3-flash-preview', thinking: 'default' },
+        glossary: { provider: 'google', model: 'gemini-3-flash-preview', thinking: 'default' },
+        vision: { provider: 'google', model: 'gemini-3-flash-preview', thinking: 'default' },
+        vision_media_resolution: 'medium',
+      } satisfies AppSettings,
+      catalog: [],
+      providers: {},
+      keys: [],
+      pricing_checked: '',
+      pricing_source: '',
+    });
     vi.spyOn(api, 'getWaveform').mockResolvedValue({ job_id: job.id, peaks_per_second: 50, duration: 60, peaks: [0.1] });
     vi.spyOn(api, 'getHistory').mockResolvedValue({ cursor: null, can_undo: false, can_redo: false, entries: [] });
 
     render(<App />);
     const handle = screen.getByTestId('studio-split-handle');
     fireEvent.keyDown(handle, { key: 'ArrowRight' });
-    expect(useUiStore.getState().studioSplitRatio).toBeCloseTo(DEFAULT_STUDIO_SPLIT_RATIO + 0.02, 3);
+    const expectedExpanded = Number((DEFAULT_STUDIO_SPLIT_RATIO + 0.02).toFixed(3));
+    expect(useUiStore.getState().studioSplitRatio).toBeCloseTo(expectedExpanded, 3);
+    expect(JSON.parse(localStorage.getItem('subbuild.ui') || '{}').studioSplitRatio).toBeCloseTo(expectedExpanded, 3);
 
     fireEvent.doubleClick(handle);
     expect(useUiStore.getState().studioSplitRatio).toBe(DEFAULT_STUDIO_SPLIT_RATIO);
+    expect(JSON.parse(localStorage.getItem('subbuild.ui') || '{}').studioSplitRatio).toBe(DEFAULT_STUDIO_SPLIT_RATIO);
   });
 
   it('filters sidebar projects and triggers bulk save-next-to-video and bulk ZIP export', async () => {
@@ -235,32 +258,38 @@ describe('Studio UX enhancements', () => {
     vi.spyOn(api, 'getSystemInfo').mockResolvedValue(sysInfo);
     const bulkSaveSpy = vi.spyOn(api, 'bulkSaveNextToVideo').mockResolvedValue({ saved_count: 1, skipped_count: 0, items: [] });
     const bulkZipSpy = vi.spyOn(api, 'bulkExportZip').mockResolvedValue(new Blob(['zip']));
-    if (!URL.createObjectURL) (URL as any).createObjectURL = vi.fn(() => 'blob:mock');
-    else vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock');
-    if (!URL.revokeObjectURL) (URL as any).revokeObjectURL = vi.fn();
-    else vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const createUrlMock = vi.fn(() => 'blob:mock');
+    URL.createObjectURL = createUrlMock;
+    URL.revokeObjectURL = vi.fn();
+    try {
+      render(<Sidebar />);
+      expect(screen.getByText('Alpha.mp4')).toBeTruthy();
+      expect(screen.getByText('Beta.mp4')).toBeTruthy();
 
-    render(<Sidebar />);
-    expect(screen.getByText('Alpha.mp4')).toBeTruthy();
-    expect(screen.getByText('Beta.mp4')).toBeTruthy();
+      fireEvent.change(screen.getByTestId('sidebar-search-input'), { target: { value: 'Alpha' } });
+      expect(screen.getByText('Alpha.mp4')).toBeTruthy();
+      expect(screen.queryByText('Beta.mp4')).toBeNull();
 
-    fireEvent.change(screen.getByTestId('sidebar-search-input'), { target: { value: 'Alpha' } });
-    expect(screen.getByText('Alpha.mp4')).toBeTruthy();
-    expect(screen.queryByText('Beta.mp4')).toBeNull();
+      fireEvent.click(screen.getByTestId('sidebar-search-clear'));
+      fireEvent.click(screen.getByTestId('sidebar-filter-FAILED'));
+      expect(screen.queryByText('Alpha.mp4')).toBeNull();
+      expect(screen.getByText('Beta.mp4')).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId('sidebar-search-clear'));
-    fireEvent.click(screen.getByTestId('sidebar-filter-FAILED'));
-    expect(screen.queryByText('Alpha.mp4')).toBeNull();
-    expect(screen.getByText('Beta.mp4')).toBeTruthy();
+      fireEvent.click(screen.getByTestId('sidebar-filter-ALL'));
+      fireEvent.click(screen.getByTestId('sidebar-select-j1'));
+      fireEvent.click(screen.getByTestId('sidebar-bulk-save-btn'));
+      await waitFor(() => expect(bulkSaveSpy).toHaveBeenCalledWith(['j1']));
+      await waitFor(() => expect(screen.getByTestId('sidebar-bulk-feedback').textContent).toContain('Saved 1'));
 
-    fireEvent.click(screen.getByTestId('sidebar-filter-ALL'));
-    fireEvent.click(screen.getByTestId('sidebar-select-j1'));
-    fireEvent.click(screen.getByTestId('sidebar-bulk-save-btn'));
-    await waitFor(() => expect(bulkSaveSpy).toHaveBeenCalledWith(['j1']));
-    expect(screen.getByTestId('sidebar-bulk-feedback').textContent).toContain('Saved 1');
-
-    fireEvent.click(screen.getByTestId('sidebar-bulk-zip-btn'));
-    await waitFor(() => expect(bulkZipSpy).toHaveBeenCalledWith(['j1']));
+      fireEvent.click(screen.getByTestId('sidebar-bulk-zip-btn'));
+      await waitFor(() => expect(bulkZipSpy).toHaveBeenCalledWith(['j1']));
+      await waitFor(() => expect(createUrlMock).toHaveBeenCalledTimes(1));
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
   });
 
   it('shows active filter chips with 1-click reset and jumps between problems on Alt+N / Alt+P', () => {

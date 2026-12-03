@@ -222,9 +222,9 @@ mvn test -Psmoke              # חבילת Smoke מהירה
 - **GitHub Actions (`.github/workflows/tests.yml`):** הרצת `pytest` + `pip-audit` ב־Backend, ו־`npm audit` + `oxlint` + `vitest` + `vite build` ב־Frontend.
 - **Jenkins (Raspberry Pi 4 `aarch64`):** התקנת `.venv` ללא חבילות `nvidia-*`, בניית `frontend/dist` לפני Selenium כדי לבדוק את הבנדל האמיתי, והרצת Chrome/Chromium Headless אוטומטית עם פרסום JUnit XML ודוחות `ExtentReports` + צילומי מסך בכשל.
 
-### 9.3 מגבלות סביבה ותוצאות עדכניות ידועות
-> [!WARNING]
-> **פערים סביבתיים מקומיים על מכונת הפיתוח הנוכחית (Windows):**
-> 1. **כשל CRLF קיים ב־Windows:** בבדיקת `backend/tests/unit/test_env_key_migration.py::test_env_key_moves_into_the_vault` מתקבלת שגיאת המרת סוף-שורה (`\r\n` מול `\r\r\n`) תחת `Path.write_text` ב־Windows (אינו קשור לענף הנוכחי; שאר הבדיקות ב־Linux/Windows עוברות).
-> 2. **אין Maven (`mvn`) מקומית על המכונה הנוכחית:** לכן מחלקות `qa-automation-java` החדשות והקיימות נבדקו סטטית מול חתימות ה־API וה־Page Objects, אך אינן מקומפלות/מורצות מקומית עד הרצה ב־Jenkins/סביבת Maven.
+### 9.3 מגבלות סביבה וסטטוס עדכני
+> [!NOTE]
+> **סטטוס סביבת הפיתוח (Windows):**
+> 1. **תיקון באגי בדיקות והיעדר `pytest` failures:** באג ה־CRLF ההיסטורי ב־`test_env_key_migration.py` תוקן (נכתב עם `write_bytes` כדי לשמר `\r\n` נקי), יחד עם תיקון התנאים המזויפים (`false-green`), דליפות ה־Store/WebSocket ולוקייטורים שנמצאו בביקורת האוטומציה.
+> 2. **אין Maven (`mvn`) מקומית על המכונה הנוכחית:** מחלקות `qa-automation-java` החדשות והקיימות נבדקו סטטית מול חתימות ה־API, ה־Page Objects וה־DOM (`0` שגיאות קומפילציה צפויות), אך אינן מקומפלות/מורצות מקומית עד הרצה ב־Jenkins/סביבת Maven.
 > 3. **מודל ONNX בקבצי Cache:** חלק מבדיקות הדיאריזציה על וידאו אמיתי ([test_gender_video.py](../backend/tests/pipeline/test_gender_video.py)) מדלגות (`skipped`) כאשר קובץ משקולות ה־ONNX אינו שמור מקומית ב־`backend/storage/models`.
