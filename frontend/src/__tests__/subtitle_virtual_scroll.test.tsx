@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, fireEvent, waitFor, cleanup, act } from '@testing-library/react';
 import { SubtitleTable } from '../components/studio/SubtitleTable';
 import { VideoSyncPlayer } from '../components/studio/VideoSyncPlayer';
+import { api } from '../services/api';
 import { useJobStore } from '../store/useJobStore';
 import { useUiStore } from '../store/useUiStore';
 import type { Job, SubtitleSegment, SystemInfo } from '../types';
@@ -84,6 +85,7 @@ describe('SubtitleTable anti-flicker & measured virtual scroll', () => {
   beforeEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.spyOn(api, 'getWaveform').mockResolvedValue({ job_id: 'job_vscroll', peaks_per_second: 50, duration: 600, peaks: [0.1] });
     useUiStore.setState({ language: 'he', shortcutsOpen: false });
     useJobStore.setState({
       systemInfo: sysInfo,

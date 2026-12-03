@@ -36,6 +36,15 @@ class RegressionApiTest extends BaseApiTest {
     @AfterEach
     void cleanupJobs() {
         api.deleteAllJobs();
+        List<Map<String, Object>> keys = api.listProviderKeys().jsonPath().getList("keys");
+        if (keys != null) {
+            for (Map<String, Object> k : keys) {
+                Object id = k.get("id");
+                if (id != null) {
+                    api.deleteProviderKey(String.valueOf(id));
+                }
+            }
+        }
     }
 
     @Test
@@ -380,5 +389,43 @@ class RegressionApiTest extends BaseApiTest {
             }
             api.updateSettings(originalSettings);
         }
+    }
+
+    @Test
+    @DisplayName("Bulk ZIP export bundles selected jobs and .subbuild import strips unsafe UNC video_path")
+    void bulkExportZipAndBundleSecurityContract() throws IOException {
+        String jobId = api.seedCompletedEmbeddedJob(sampleVideoPath.toString());
+        Response zipRes = api.bulkExportZip(List.of(jobId), "srt");
+        assertEquals(200, zipRes.statusCode());
+        assertEquals("application/zip", zipRes.contentType());
+        assertTrue(zipRes.asByteArray().length > 20);
+
+        // Verify .subbuild import rejects UNC video_path and forces auto_save_srt=false
+        String sneakyJson = """
+                {
+                  "format": "subbuild-project",
+                  "version": 1,
+                  "status": "COMPLETED",
+                  "job": {
+                    "file_name": "Evil.mp4",
+                    "video_path": "\\\\\\\\attacker.invalid\\\\share\\\\Evil.mp4",
+                    "auto_save_srt": true,
+                    "target_language": "Hebrew"
+                  },
+                  "segments": [{"id": 1, "index": 1, "start_time": 0.0, "end_time": 1.0, "original_text": "Hi"}],
+                  "history": []
+                }
+                """;
+        java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(baos)) {
+            zos.putNextEntry(new java.util.zip.ZipEntry("project.json"));
+            zos.write(sneakyJson.getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+        Response imported = api.importProjectBytes(baos.toByteArray());
+        assertEquals(200, imported.statusCode(), imported.asString());
+        assertEquals("", imported.jsonPath().getString("video_path"));
+        assertFalse(imported.jsonPath().getBoolean("video_available"));
+        assertFalse(imported.jsonPath().getBoolean("auto_save_srt"));
     }
 }

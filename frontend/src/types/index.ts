@@ -441,7 +441,23 @@ export interface RerunStageOptions {
 
 export type SegmentPatch = Partial<
   Pick<SubtitleSegment, 'start_time' | 'end_time' | 'original_text' | 'translated_text' | 'speaker'>
->;
+> & {
+  addressee_gender?: string | null;
+};
+
+export interface BulkSaveItemResult {
+  job_id: string;
+  file_name: string;
+  saved: boolean;
+  path?: string | null;
+  reason?: string | null;
+}
+
+export interface BulkSaveNextToVideoResult {
+  saved_count: number;
+  skipped_count: number;
+  items: BulkSaveItemResult[];
+}
 
 export type StorageCategoryId = 'temp' | 'cache' | 'logs' | 'exports' | 'uploads' | 'jobs';
 

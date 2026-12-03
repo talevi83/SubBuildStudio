@@ -1205,9 +1205,23 @@ export const useJobStore = create<JobState>((set, get) => {
 
       // Optimistic: show the change immediately if this job is still open
       if (active && active.id === jobId) {
+        const optimisticAddresseePatch =
+          patch.addressee_gender === undefined
+            ? {}
+            : patch.addressee_gender
+            ? {
+                addressee: {
+                  gender: (patch.addressee_gender === 'group' ? 'mixed' : patch.addressee_gender) as 'male' | 'female' | 'mixed',
+                  number: (patch.addressee_gender === 'group' ? 'plural' : 'singular') as 'singular' | 'plural',
+                  confidence: 1,
+                  source: 'manual',
+                  locked: true,
+                },
+              }
+            : { addressee: null };
         patchActiveJob({
           segments: normalizeSegments(
-            active.segments.map((s) => (s.id === segmentId ? { ...s, ...patch } : s))
+            active.segments.map((s) => (s.id === segmentId ? { ...s, ...patch, ...optimisticAddresseePatch } : s))
           ),
         });
       }
@@ -1237,6 +1251,7 @@ export const useJobStore = create<JobState>((set, get) => {
                       // Text may have changed again while the request was in flight — keep local text
                       cps: saved.cps,
                       translation_failed: saved.translation_failed,
+                      addressee: patch.addressee_gender !== undefined ? (saved.addressee ?? null) : s.addressee,
                       start_time: applyTiming && patch.start_time !== undefined ? saved.start_time : s.start_time,
                       end_time: applyTiming && patch.end_time !== undefined ? saved.end_time : s.end_time,
                     }

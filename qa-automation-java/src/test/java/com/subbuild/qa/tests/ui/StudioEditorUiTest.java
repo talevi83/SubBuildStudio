@@ -80,6 +80,7 @@ class StudioEditorUiTest extends BaseTest {
 
         // Undo reverts Replace All; Redo restores Replace All
         studio.undo();
+        assertEquals("Fourth QA line.", studio.waitForOriginalTextAtRow(3, "Fourth QA line."));
         assertTrue(studio.isRedoEnabled());
         studio.redo();
         assertEquals("Replaced QA line.", studio.waitForOriginalTextAtRow(3, "Replaced QA line."));

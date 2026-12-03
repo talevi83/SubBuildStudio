@@ -52,12 +52,17 @@ public class StudioEditorPage extends BasePage {
     private static final By GLOSSARY_CHAR_GENDERS = By.cssSelector("[data-testid='glossary-char-gender']");
 
     private static final By SEARCH_INPUT = By.cssSelector("input[placeholder*='Search'], input[placeholder*='חיפוש']");
-    private static final By REPLACE_INPUT = By.cssSelector("input[placeholder*='Replace'], input[placeholder*='החלפה']");
+    private static final By REPLACE_INPUT = By.cssSelector("input[placeholder*='Replace'], input[placeholder*='החלף']");
     private static final By REPLACE_COL_SELECT = By.xpath(
-            "//input[contains(@placeholder,'Replace') or contains(@placeholder,'החלפה')]/ancestor::div[contains(@class,'flex items-center gap-2')][1]/select");
+            "//input[contains(@placeholder,'Replace') or contains(@placeholder,'החלף')]/ancestor::div[contains(@class,'flex items-center gap-2')][1]/select");
     private static final By REPLACE_ALL_BTN = By.cssSelector("[data-testid='replace-all']");
     // "Replace all" first shows the lines that will change; nothing is saved until this is clicked
     private static final By REPLACE_PREVIEW = By.cssSelector("[data-testid='replace-preview']");
+    private static final By ACTIVE_FILTERS_BAR = By.cssSelector("[data-testid='active-filters-bar']");
+    private static final By RESET_FILTERS_BTN = By.cssSelector("[data-testid='reset-filters-btn']");
+    private static final By PLAYER_SPEED_BTN = By.cssSelector("[data-testid='player-speed-btn']");
+    private static final By PLAYER_LOOP_BTN = By.cssSelector("[data-testid='player-loop-btn']");
+    private static final By NEXT_PROBLEM_BTN = By.cssSelector("[data-testid='next-problem-btn']");
     private static final By REPLACE_CONFIRM_BTN = By.cssSelector("[data-testid='replace-confirm']");
 
     public StudioEditorPage(WebDriver driver) {
@@ -263,5 +268,30 @@ public class StudioEditorPage extends BasePage {
 
     public SidebarComponent sidebar() {
         return new SidebarComponent(driver);
+    }
+
+    public StudioEditorPage searchInTable(String query) {
+        clearAndType(SEARCH_INPUT, query);
+        return this;
+    }
+
+    public boolean isActiveFiltersBarVisible() {
+        return isDisplayedQuick(ACTIVE_FILTERS_BAR, Duration.ofSeconds(3));
+    }
+
+    public StudioEditorPage resetActiveFilters() {
+        click(RESET_FILTERS_BTN);
+        waitInvisible(ACTIVE_FILTERS_BAR);
+        return this;
+    }
+
+    public String cyclePlaybackSpeed() {
+        click(PLAYER_SPEED_BTN);
+        return waitVisible(PLAYER_SPEED_BTN).getText();
+    }
+
+    public String toggleLoopActiveSubtitle() {
+        click(PLAYER_LOOP_BTN);
+        return waitVisible(PLAYER_LOOP_BTN).getAttribute("aria-pressed");
     }
 }

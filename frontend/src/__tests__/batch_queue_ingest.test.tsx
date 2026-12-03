@@ -53,7 +53,11 @@ describe('Season Batch Queue & Multi-Episode Ingest', () => {
   beforeEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    localStorage.clear();
     (window as unknown as { pywebview?: unknown }).pywebview = undefined;
+    useSettingsStore.setState({ settings: null, catalog: [], providers: {}, keys: [], loaded: false, error: null });
+    vi.spyOn(api, 'listGlossaryProfiles').mockResolvedValue([]);
+    vi.spyOn(api, 'estimateCost').mockResolvedValue({ duration_seconds: 1200, segments: 100, stages: {}, total_cost_usd: 0.01 });
     useJobStore.setState({
       activeJob: null,
       jobs: [],

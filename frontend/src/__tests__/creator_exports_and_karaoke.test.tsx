@@ -5,6 +5,7 @@ import { ExportToolbar } from '../components/studio/ExportToolbar';
 import { VideoSyncPlayer } from '../components/studio/VideoSyncPlayer';
 import { SubtitleStylePopover } from '../components/studio/SubtitleStylePopover';
 import { resolveDisplayWords } from '../utils/wordTiming';
+import { api } from '../services/api';
 import { useJobStore } from '../store/useJobStore';
 import { useUiStore } from '../store/useUiStore';
 import type { Job } from '../types';
@@ -63,6 +64,7 @@ describe('Creator word-by-word highlight & More Formats exports', () => {
     cleanup();
     vi.restoreAllMocks();
     localStorage.clear();
+    vi.spyOn(api, 'getWaveform').mockResolvedValue({ job_id: 'job_k1', peaks_per_second: 50, duration: 10, peaks: [0.1] });
     useUiStore.setState({ language: 'en', shortcutsOpen: false });
     useUiStore.getState().resetSubtitleStyle();
     useJobStore.setState({

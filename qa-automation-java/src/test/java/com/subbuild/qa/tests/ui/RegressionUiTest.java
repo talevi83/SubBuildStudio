@@ -45,7 +45,8 @@ class RegressionUiTest extends BaseTest {
         IngestPage ingest = openStudio();
         String errorText = ingest.probeInvalidPathExpectError(sampleSrtPath.toString());
 
-        assertTrue(errorText.contains("Unsupported") || !errorText.isBlank());
+        assertTrue(errorText.contains("Unsupported") && errorText.contains(".srt"),
+                "Unexpected error banner: " + errorText);
         assertFalse(ingest.isLaunchButtonPresent(), "Launch button must not render for invalid media");
     }
 
@@ -124,6 +125,7 @@ class RegressionUiTest extends BaseTest {
         HelpPage help = openStudio().sidebar().openHelp();
         assertEquals(8, help.getFaqCount());
         help.toggleFaqItem(1);
+        assertTrue(help.isFaqAnswerVisible(1), "FAQ item #1 answer panel should expand after clicking");
         IngestPage back = help.backToStudio();
         assertEquals("transcribe", back.getSelectedMode());
     }
@@ -220,6 +222,37 @@ class RegressionUiTest extends BaseTest {
             visionNode.stop(0);
             api.updateSettings(original);
         }
+    }
+
+    @Test
+    @DisplayName("Sidebar search/status filters, active filter chips, and player speed/loop controls work end-to-end")
+    void sidebarFilterActiveChipsAndPlayerControls() {
+        String jobId = api.seedCompletedEmbeddedJob(sampleVideoPath.toString());
+        IngestPage ingest = openStudio();
+        ingest.sidebar().waitForJobCard(jobId);
+
+        ingest.sidebar().filterProjects("nonexistent-project-filter-xyz");
+        ingest.sidebar().waitForJobCardHidden(jobId);
+        ingest.sidebar().clearProjectFilter();
+        ingest.sidebar().waitForJobCard(jobId);
+
+        ingest.sidebar().filterByStatus("COMPLETED");
+        assertTrue(ingest.sidebar().hasJobCard(jobId));
+        ingest.sidebar().filterByStatus("ALL");
+        ingest.sidebar().selectJobById(jobId);
+
+        StudioEditorPage studio = new StudioEditorPage(driver)
+                .waitForWorkspaceLoaded()
+                .waitForCompletedStatus();
+
+        String speedAfterClick = studio.cyclePlaybackSpeed();
+        assertTrue(speedAfterClick.contains("1.25"), "Expected speed cycle from 1x to 1.25x, got: " + speedAfterClick);
+        assertEquals("true", studio.toggleLoopActiveSubtitle(), "Expected loop toggle button to become pressed");
+
+        studio.searchInTable("nonexistent-subtitle-filter-xyz");
+        assertTrue(studio.isActiveFiltersBarVisible(), "Active filters bar should show while search filter is set");
+        studio.resetActiveFilters();
+        assertFalse(studio.isActiveFiltersBarVisible(), "Active filters bar should clear after 1-click reset");
     }
 
     private static HttpServer startMockOllamaServer(String tagsJson, String showJson) throws IOException {

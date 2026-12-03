@@ -105,6 +105,8 @@ describe('Speaker Diarization Studio UI', () => {
     cleanup();
     vi.restoreAllMocks();
     localStorage.clear();
+    vi.spyOn(api, 'listGlossaryProfiles').mockResolvedValue([]);
+    vi.spyOn(api, 'getLatestEmbedVideo').mockResolvedValue({ state: 'idle' } as any);
     useUiStore.setState({ language: 'en', shortcutsOpen: false });
     useJobStore.setState((s) => ({
       systemInfo: sysInfo,

@@ -1,6 +1,8 @@
 import asyncio
+import io
 import json
 import os
+import zipfile
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
@@ -12,7 +14,15 @@ from app.core import edit_history as history
 from app.core.config import settings
 from app.core.database import engine, get_session
 from app.models.db_models import Job
-from app.models.schemas import EmbedVideoRequest, EmbedVideoStatus, SaveNextToVideoRequest, SaveNextToVideoResponse
+from app.models.schemas import (
+    BulkExportRequest,
+    BulkSaveItemResult,
+    BulkSaveNextToVideoResponse,
+    EmbedVideoRequest,
+    EmbedVideoStatus,
+    SaveNextToVideoRequest,
+    SaveNextToVideoResponse,
+)
 from app.utils.ass_formatter import AssStyleConfig, serialize_to_ass
 from app.utils.filenames import safe_basename
 from app.utils.languages import is_rtl, language_code, language_code3, language_name
@@ -21,6 +31,115 @@ from app.utils.srt_formatter import serialize_to_srt, serialize_to_vtt
 from app.utils.transcript_export import serialize_to_docx, serialize_to_markdown
 
 router = APIRouter(prefix="/api/jobs", tags=["Export"])
+
+
+def _effective_export_flags(job: Job, req: BulkExportRequest) -> tuple[bool, bool]:
+    has_trans = bool(job.enable_translation and any(seg.translated_text for seg in job.segments))
+    use_translated = has_trans if req.use_translated is None else (req.use_translated and has_trans)
+    lang = job.target_language if use_translated else job.effective_source_language
+    apply_rtl = is_rtl(lang) if req.apply_rtl is None else req.apply_rtl
+    return use_translated, apply_rtl
+
+
+@router.post("/bulk-save-next-to-video", response_model=BulkSaveNextToVideoResponse)
+def bulk_save_next_to_video(req: BulkExportRequest):
+    """Save subtitles next to the local video for each selected job (skipping uploads / missing videos)."""
+    seen: set[str] = set()
+    items: list[BulkSaveItemResult] = []
+    saved_count = 0
+    skipped_count = 0
+
+    for jid in req.job_ids:
+        if jid in seen:
+            continue
+        seen.add(jid)
+        with history.job_lock(jid), Session(engine) as session:
+            session.expire_all()
+            job = session.get(Job, jid)
+            if not job:
+                items.append(BulkSaveItemResult(job_id=jid, file_name=jid, saved=False, reason="Job not found"))
+                skipped_count += 1
+                continue
+            if job.is_upload:
+                items.append(BulkSaveItemResult(job_id=jid, file_name=job.file_name, saved=False, reason="Uploaded video has no local folder"))
+                skipped_count += 1
+                continue
+            if not job.segments:
+                items.append(BulkSaveItemResult(job_id=jid, file_name=job.file_name, saved=False, reason="No subtitles yet"))
+                skipped_count += 1
+                continue
+            try:
+                video_path = _validate_local_video_for_write(job.video_path)
+            except HTTPException as exc:
+                items.append(BulkSaveItemResult(job_id=jid, file_name=job.file_name, saved=False, reason=str(exc.detail)))
+                skipped_count += 1
+                continue
+            folder = video_path.parent
+            if not folder.is_dir():
+                items.append(BulkSaveItemResult(job_id=jid, file_name=job.file_name, saved=False, reason="Video folder missing"))
+                skipped_count += 1
+                continue
+            use_translated, apply_rtl = _effective_export_flags(job, req)
+            target = folder / _build_filename(job, use_translated, req.format)
+            if target.exists() and not req.overwrite:
+                items.append(BulkSaveItemResult(job_id=jid, file_name=job.file_name, saved=False, path=str(target), reason="File already exists"))
+                skipped_count += 1
+                continue
+            data = _render(job, use_translated, apply_rtl, None, req.format)
+            file_name = job.file_name
+
+        tmp = target.with_name(f".{target.name}.subbuild-tmp")
+        try:
+            tmp.write_bytes(data)
+            os.replace(tmp, target)
+            items.append(BulkSaveItemResult(job_id=jid, file_name=file_name, saved=True, path=str(target)))
+            saved_count += 1
+        except OSError as exc:
+            tmp.unlink(missing_ok=True)
+            items.append(BulkSaveItemResult(job_id=jid, file_name=file_name, saved=False, reason=str(exc)))
+            skipped_count += 1
+
+    return BulkSaveNextToVideoResponse(saved_count=saved_count, skipped_count=skipped_count, items=items)
+
+
+@router.post("/bulk-export-zip")
+def bulk_export_zip(req: BulkExportRequest):
+    """Bundle subtitle files for all selected jobs that have segments into a single ZIP download."""
+    seen: set[str] = set()
+    used_names: set[str] = set()
+    buf = io.BytesIO()
+    added = 0
+
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for jid in req.job_ids:
+            if jid in seen:
+                continue
+            seen.add(jid)
+            with history.job_lock(jid), Session(engine) as session:
+                session.expire_all()
+                job = session.get(Job, jid)
+                if not job or not job.segments:
+                    continue
+                use_translated, apply_rtl = _effective_export_flags(job, req)
+                raw_name = _build_filename(job, use_translated, req.format)
+                arc_name = raw_name
+                if arc_name in used_names:
+                    stem = Path(raw_name).stem
+                    suffix = Path(raw_name).suffix
+                    arc_name = f"{stem}_{jid[:6]}{suffix}"
+                used_names.add(arc_name)
+                data = _render(job, use_translated, apply_rtl, None, req.format)
+                zf.writestr(arc_name, data)
+                added += 1
+
+    if added == 0:
+        raise HTTPException(status_code=400, detail="None of the selected projects have subtitles to export.")
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers=_attachment_headers("subbuild-subtitles.zip"),
+    )
 
 
 def _lang_code(language: Optional[str]) -> Optional[str]:

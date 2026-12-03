@@ -540,7 +540,9 @@ class TestFragmentMerging:
 
         raw = [_seg(1, 10.0, 13.0, "We march to free our king from the traitors who", speaker="SPEAKER_01"),
                _seg(2, 14.0, 17.5, "hold him prisoner in the tower of London tonight.", speaker="SPEAKER_01")]
-        for cue in refine_raw_segments(raw, max_chars_per_line=42):
+        refined = refine_raw_segments(raw, max_chars_per_line=42)
+        assert refined
+        for cue in refined:
             lines = cue["original_text"].split("\n")
             assert len(lines) <= 2 and all(len(l) <= 42 for l in lines)
             assert cue["end_time"] - cue["start_time"] <= 7.0 + 1e-6

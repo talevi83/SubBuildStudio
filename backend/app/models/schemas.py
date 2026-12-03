@@ -599,3 +599,25 @@ class WaveformResponse(BaseModel):
     peaks_per_second: int = 50
     duration: float
     peaks: List[float]
+
+
+class BulkExportRequest(RequestModel):
+    job_ids: List[str] = Field(min_length=1, max_length=100)
+    format: Literal["srt", "vtt", "ass"] = "srt"
+    use_translated: Optional[bool] = None
+    apply_rtl: Optional[bool] = None
+    overwrite: bool = True
+
+
+class BulkSaveItemResult(BaseModel):
+    job_id: str
+    file_name: str
+    saved: bool
+    path: Optional[str] = None
+    reason: Optional[str] = None
+
+
+class BulkSaveNextToVideoResponse(BaseModel):
+    saved_count: int
+    skipped_count: int
+    items: List[BulkSaveItemResult] = Field(default_factory=list)

@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { PipelineConfig } from '../components/ingest/PipelineConfig';
 import { LanguageCopiesDialog } from '../components/studio/LanguageCopiesDialog';
+import { ErrorToast } from '../App';
 import { useJobStore } from '../store/useJobStore';
 import { api } from '../services/api';
 import type { Job, ProbeResponse } from '../types';
@@ -118,12 +119,16 @@ describe('more target languages', () => {
     vi.spyOn(api, 'translateCopies').mockRejectedValue(new Error('This project is still running'));
     const onCancel = vi.fn();
     const view = render(
-      <LanguageCopiesDialog fileName="Talk.mp4" targetLanguage="Hebrew" onCancel={onCancel}
-        onSubmit={useJobStore.getState().translateIntoLanguages} />
+      <>
+        <ErrorToast />
+        <LanguageCopiesDialog fileName="Talk.mp4" targetLanguage="Hebrew" onCancel={onCancel}
+          onSubmit={useJobStore.getState().translateIntoLanguages} />
+      </>
     );
     fireEvent.click(view.getByTestId('copy-lang-Arabic'));
     fireEvent.click(view.getByTestId('language-copies-start'));
-    await waitFor(() => expect(useJobStore.getState().error).toBe('This project is still running'));
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain('This project is still running'));
+    expect(useJobStore.getState().error).toBe('This project is still running');
     expect(onCancel).not.toHaveBeenCalled();
   });
 });

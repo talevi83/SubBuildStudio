@@ -167,6 +167,37 @@ def is_watermark_hallucination(
     return norm in _OUTRO_PHRASES and in_outro_window(start, media_duration)
 
 
+def is_prompt_echo(text: str, prompt_text: Optional[str], *, exact_match: bool = True) -> bool:
+    """True when `text` echoes the Whisper `initial_prompt` (exact auto-title, loop, or >=80% vocab overlap)."""
+    norm = normalize(text)
+    prompt_norm = normalize(prompt_text or "")
+    if not norm or not prompt_norm:
+        return False
+    if exact_match and norm == prompt_norm:
+        return True
+    if len(prompt_norm.split()) >= 2 and len(re.findall(rf"(?<!\S){re.escape(prompt_norm)}(?!\S)", norm)) >= 2:
+        return True
+    prompt_vocab = {w for w in prompt_norm.split() if len(w) >= 3 and w not in _PROMPT_STOPWORDS}
+    line_vocab = [w for w in norm.split() if len(w) >= 3 and w not in _PROMPT_STOPWORDS]
+    if len(line_vocab) >= 4 and prompt_vocab and sum(1 for w in line_vocab if w in prompt_vocab) >= max(4, int(0.8 * len(line_vocab))):
+        return True
+    return False
+
+
+def is_hallucinated_loop(text: str) -> bool:
+    """True for long single-word repeats or 3x consecutive repetitions of a 2+ word phrase."""
+    words = normalize(text).split()
+    if len(words) >= 8 and len(set(words)) <= len(words) // 4:
+        return True
+    if len(words) >= 6:
+        for k in range(2, min(9, len(words) // 3 + 1)):
+            for i in range(0, len(words) - 3 * k + 1):
+                chunk = words[i : i + k]
+                if chunk == words[i + k : i + 2 * k] == words[i + 2 * k : i + 3 * k]:
+                    return True
+    return False
+
+
 def find_gaps(
     covered: Iterable[Tuple[float, float]],
     duration: float,
@@ -237,14 +268,8 @@ def rejection_reason(
         return "known hallucination"
     if len(set(norm.split()) & _PROMPT_WORDS) >= 4:
         return "echo of the prompt words"
-    if prompt_text:
-        prompt_norm = normalize(prompt_text)
-        prompt_vocab = {w for w in prompt_norm.split() if len(w) >= 3 and w not in _PROMPT_STOPWORDS}
-        line_vocab = [w for w in norm.split() if len(w) >= 3 and w not in _PROMPT_STOPWORDS]
-        if prompt_norm and norm == prompt_norm:
-            return "echo of the prompt words"
-        if len(line_vocab) >= 4 and prompt_vocab and sum(1 for w in line_vocab if w in prompt_vocab) >= max(4, int(0.8 * len(line_vocab))):
-            return "echo of the prompt words"
+    if is_prompt_echo(text, prompt_text, exact_match=True):
+        return "echo of the prompt words"
     words = norm.split()
     mean_word_prob = float(np.mean(word_probs)) if word_probs else None
     if duration > STRETCH_PER_WORD * len(words) + STRETCH_SLACK:
@@ -275,7 +300,7 @@ def rejection_reason(
     if mean_word_prob is not None and mean_word_prob <= min_word_prob:
         return f"unsure words (mean {mean_word_prob:.2f})"
     # "Go, go, go!" / "It's okay, it's okay" are real; hallucinated loops run much longer
-    if len(words) >= 8 and len(set(words)) <= len(words) // 4:
+    if is_hallucinated_loop(text):
         return "repeated words"
     if norm in {normalize(n) for n in neighbours}:
         return "duplicate of a neighbouring line"

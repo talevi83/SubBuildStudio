@@ -17,6 +17,7 @@ describe('report a problem', () => {
     vi.restoreAllMocks();
     useUiStore.setState({ language: 'en' });
     useReportStore.setState({ open: false, prefill: null });
+    useJobStore.setState({ error: null, notice: null });
   });
 
   it('builds an issue link with the description and the technical details', () => {

@@ -11,6 +11,7 @@ import type { Job, SubtitleSegment } from '../types';
 vi.mock('../services/api', () => ({
   api: {
     getJob: vi.fn(),
+    getHistory: vi.fn(),
     updateSegment: vi.fn(),
     createJob: vi.fn(),
     getUpdateStatus: vi.fn(),
@@ -22,9 +23,14 @@ vi.mock('../services/api', () => ({
 describe('Security and reliability audit fixes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    useJobStore.getState().disconnectWebSocket();
+    useJobStore.setState({ activeJob: null, jobs: [], error: null, notice: null });
+    vi.mocked(api.getHistory).mockResolvedValue({ cursor: null, can_undo: false, can_redo: false, entries: [] });
   });
   afterEach(() => {
     cleanup();
+    useJobStore.getState().disconnectWebSocket();
     vi.useRealTimers();
   });
 
@@ -136,6 +142,7 @@ describe('Security and reliability audit fixes', () => {
   });
 
   it('clears gemini_api_key_override after createAndStartJob succeeds', async () => {
+    vi.spyOn(useJobStore.getState(), 'connectWebSocket').mockImplementation(() => {});
     vi.mocked(api.createJob).mockResolvedValue({
       id: 'job_new',
       video_path: 'C:/video.mp4',

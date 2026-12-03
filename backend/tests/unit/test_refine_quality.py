@@ -65,6 +65,7 @@ def test_display_time_extended_toward_reading_speed_but_not_into_next():
 def test_minimum_gap_and_no_overlaps():
     raw = [_seg(1, "First one.", 0.0), _seg(2, "Second one.", 0.62), _seg(3, "Third one.", 1.25)]
     refined = refine_raw_segments(raw)
+    assert len(refined) >= 2
     for a, b in zip(refined, refined[1:]):
         assert b["start_time"] - a["end_time"] >= 0.08
 

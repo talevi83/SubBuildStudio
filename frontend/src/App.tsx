@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { flushPendingEditsNow, hasUnsavedEdits, useJobStore } from './store/useJobStore';
-import { useUiStore, applyToDocument } from './store/useUiStore';
+import { useUiStore, applyToDocument, DEFAULT_STUDIO_SPLIT_RATIO } from './store/useUiStore';
 import { useSettingsStore } from './store/useSettingsStore';
 import { useT } from './i18n';
 import { localizeError } from './i18n/serverErrors';
@@ -132,6 +132,87 @@ export const NoticeToast: React.FC = () => {
   );
 };
 
+const StudioSplitWorkspace: React.FC<{ activeJobId: string; videoPath: string }> = ({ activeJobId, videoPath }) => {
+  const studioSplitRatio = useUiStore((s) => s.studioSplitRatio);
+  const setStudioSplitRatio = useUiStore((s) => s.setStudioSplitRatio);
+  const t = useT();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  useEffect(() => {
+    if (!dragging) return;
+    const onMove = (e: MouseEvent) => {
+      const el = containerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const isRtl = document.documentElement.dir === 'rtl';
+      const raw = isRtl ? (rect.right - e.clientX) / rect.width : (e.clientX - rect.left) / rect.width;
+      setStudioSplitRatio(raw);
+    };
+    const onUp = () => setDragging(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [dragging, setStudioSplitRatio]);
+
+  const splitPercent = `${Math.round(studioSplitRatio * 1000) / 10}%`;
+
+  return (
+    <div
+      ref={containerRef}
+      className={`flex-1 p-4 flex flex-col lg:flex-row gap-4 lg:gap-0 min-h-0 overflow-hidden ${dragging ? 'select-none' : ''}`}
+    >
+      <div
+        className="w-full lg:w-[var(--studio-split)] lg:flex-shrink-0 h-full min-h-0"
+        style={{ '--studio-split': splitPercent } as React.CSSProperties}
+      >
+        {/* A relinked video is a new source: the player starts over */}
+        <VideoSyncPlayer key={`${activeJobId}:${videoPath}`} />
+      </div>
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={t('table.splitHandleLabel')}
+        aria-valuenow={Math.round(studioSplitRatio * 100)}
+        aria-valuemin={28}
+        aria-valuemax={65}
+        tabIndex={0}
+        data-testid="studio-split-handle"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDoubleClick={() => setStudioSplitRatio(DEFAULT_STUDIO_SPLIT_RATIO)}
+        onKeyDown={(e) => {
+          const isRtl = document.documentElement.dir === 'rtl';
+          const step = 0.02;
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            setStudioSplitRatio(studioSplitRatio + (isRtl ? step : -step));
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            setStudioSplitRatio(studioSplitRatio + (isRtl ? -step : step));
+          }
+        }}
+        className="hidden lg:flex w-3 mx-0.5 flex-shrink-0 items-center justify-center cursor-col-resize group focus:outline-none"
+      >
+        <div
+          className={`w-1 h-12 rounded-full transition-colors ${
+            dragging ? 'bg-indigo-400' : 'bg-zinc-700/70 group-hover:bg-indigo-400/80 group-focus:bg-indigo-400'
+          }`}
+        />
+      </div>
+      <div className="flex-1 min-w-0 h-full min-h-0">
+        <SubtitleTable key={activeJobId} />
+      </div>
+    </div>
+  );
+};
+
 export const App: React.FC = () => {
   const activeJob = useJobStore((s) => s.activeJob);
   const view = useUiStore((s) => s.view);
@@ -211,15 +292,7 @@ export const App: React.FC = () => {
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
             <LivePipelineBar />
             <MissingVideoBanner />
-            <div className="flex-1 p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0 overflow-hidden">
-              <div className="lg:col-span-5 h-full min-h-0">
-                {/* A relinked video is a new source: the player starts over */}
-                <VideoSyncPlayer key={`${activeJob.id}:${activeJob.video_path}`} />
-              </div>
-              <div className="lg:col-span-7 h-full min-h-0">
-                <SubtitleTable key={activeJob.id} />
-              </div>
-            </div>
+            <StudioSplitWorkspace activeJobId={activeJob.id} videoPath={activeJob.video_path} />
             <ExportToolbar key={activeJob.id} />
           </div>
         ) : (

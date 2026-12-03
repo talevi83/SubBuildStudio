@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useJobStore } from '../../store/useJobStore';
 import { confirmDialog } from '../../store/useDialogStore';
 import { useUiStore } from '../../store/useUiStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
+import { api } from '../../services/api';
 import {
   inferProviderFromModelId,
   isAnyAiReady,
@@ -12,7 +13,7 @@ import {
 import { useT, formatUsd } from '../../i18n';
 import { isActiveStatus } from '../../types';
 import { languageCode } from '../ingest/languages';
-import { Film, PlusCircle, Cpu, Trash2, CheckCircle2, AlertCircle, Loader2, Settings, HelpCircle, X, Clock, Ban, FolderInput } from 'lucide-react';
+import { Film, PlusCircle, Cpu, Trash2, CheckCircle2, AlertCircle, Loader2, Settings, HelpCircle, X, Clock, Ban, FolderInput, Search, Save, Archive } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
   const jobs = useJobStore((s) => s.jobs);
@@ -36,6 +37,34 @@ export const Sidebar: React.FC = () => {
   const [selectedJobIds, setSelectedJobIds] = useState<Set<string>>(new Set());
   const [lastSelectedJobId, setLastSelectedJobId] = useState<string | null>(null);
   const [deletingBulk, setDeletingBulk] = useState(false);
+  const [bulkExportBusy, setBulkExportBusy] = useState(false);
+  const [bulkFeedback, setBulkFeedback] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'COMPLETED' | 'ACTIVE' | 'FAILED'>('ALL');
+
+  const filteredJobs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return jobs.filter((job) => {
+      if (statusFilter === 'COMPLETED' && job.status !== 'COMPLETED') return false;
+      if (statusFilter === 'ACTIVE' && !isActiveStatus(job.status)) return false;
+      if (statusFilter === 'FAILED' && job.status !== 'FAILED' && job.status !== 'CANCELLED') return false;
+      if (!q) return true;
+      const code = languageCode(job.target_language)?.toLowerCase() || '';
+      const target = (job.target_language || '').toLowerCase();
+      return (
+        job.file_name.toLowerCase().includes(q) ||
+        target.includes(q) ||
+        code.includes(q) ||
+        job.status.toLowerCase().includes(q)
+      );
+    });
+  }, [jobs, searchQuery, statusFilter]);
+
+  useEffect(() => {
+    if (!bulkFeedback) return;
+    const timer = setTimeout(() => setBulkFeedback(null), 4000);
+    return () => clearTimeout(timer);
+  }, [bulkFeedback]);
 
   // Keep selectedJobIds pruned to jobs that still exist
   useEffect(() => {
@@ -51,11 +80,11 @@ export const Sidebar: React.FC = () => {
     setSelectedJobIds((prev) => {
       const next = new Set(prev);
       if (shiftKey && lastSelectedJobId) {
-        const a = jobs.findIndex((j) => j.id === lastSelectedJobId);
-        const b = jobs.findIndex((j) => j.id === jobId);
+        const a = filteredJobs.findIndex((j) => j.id === lastSelectedJobId);
+        const b = filteredJobs.findIndex((j) => j.id === jobId);
         if (a >= 0 && b >= 0) {
           const [lo, hi] = a < b ? [a, b] : [b, a];
-          for (let i = lo; i <= hi; i++) next.add(jobs[i].id);
+          for (let i = lo; i <= hi; i++) next.add(filteredJobs[i].id);
           return next;
         }
       }
@@ -66,14 +95,52 @@ export const Sidebar: React.FC = () => {
     setLastSelectedJobId(jobId);
   };
 
-  const allSelected = jobs.length > 0 && selectedJobIds.size === jobs.length;
+  const allSelected = filteredJobs.length > 0 && filteredJobs.every((j) => selectedJobIds.has(j.id));
 
   const toggleSelectAll = () => {
     if (allSelected) {
-      setSelectedJobIds(new Set());
+      const shown = new Set(filteredJobs.map((j) => j.id));
+      setSelectedJobIds((prev) => new Set([...prev].filter((id) => !shown.has(id))));
       setLastSelectedJobId(null);
     } else {
-      setSelectedJobIds(new Set(jobs.map((j) => j.id)));
+      setSelectedJobIds((prev) => new Set([...prev, ...filteredJobs.map((j) => j.id)]));
+    }
+  };
+
+  const handleBulkSaveNextToVideo = async () => {
+    const ids = [...selectedJobIds];
+    if (ids.length === 0 || bulkExportBusy) return;
+    setBulkExportBusy(true);
+    try {
+      const res = await api.bulkSaveNextToVideo(ids);
+      const skipped =
+        res.skipped_count > 0 ? t('sidebar.bulkSkippedSuffix', { count: res.skipped_count }) : '';
+      setBulkFeedback(t('sidebar.bulkSavedSummary', { saved: res.saved_count, skipped }));
+    } catch (e: unknown) {
+      setBulkFeedback(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBulkExportBusy(false);
+    }
+  };
+
+  const handleBulkExportZip = async () => {
+    const ids = [...selectedJobIds];
+    if (ids.length === 0 || bulkExportBusy) return;
+    setBulkExportBusy(true);
+    try {
+      const blob = await api.bulkExportZip(ids);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'subbuild-subtitles.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e: unknown) {
+      setBulkFeedback(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBulkExportBusy(false);
     }
   };
 
@@ -154,6 +221,7 @@ export const Sidebar: React.FC = () => {
   const appSettings = useSettingsStore((s) => s.settings);
   const stageProviders = appSettings
     ? ([appSettings.translation, appSettings.glossary, appSettings.vision]
+        .filter((c): c is NonNullable<typeof c> => Boolean(c))
         .map((c) => c.provider || inferProviderFromModelId(c.model))
         .filter((p): p is NonNullable<typeof p> => !!p))
     : [];
@@ -270,6 +338,58 @@ export const Sidebar: React.FC = () => {
           )}
         </div>
 
+        {jobs.length > 0 && (
+          <div className="px-1 pb-1.5 space-y-1.5">
+            <div className="relative flex items-center">
+              <Search className="w-3 h-3 text-zinc-500 absolute start-2.5 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t('sidebar.searchPlaceholder')}
+                aria-label={t('sidebar.searchPlaceholder')}
+                data-testid="sidebar-search-input"
+                className="w-full bg-surface border border-line rounded-md ps-7 pe-7 py-1 text-[11px] text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label={t('sidebar.clearSearch')}
+                  data-testid="sidebar-search-clear"
+                  className="absolute end-1.5 p-0.5 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1" role="group">
+              {(
+                [
+                  ['ALL', 'sidebar.filterAll'],
+                  ['COMPLETED', 'sidebar.filterCompleted'],
+                  ['ACTIVE', 'sidebar.filterActive'],
+                  ['FAILED', 'sidebar.filterFailed'],
+                ] as const
+              ).map(([key, labelKey]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setStatusFilter(key)}
+                  data-testid={`sidebar-filter-${key}`}
+                  className={`flex-1 py-0.5 px-1.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
+                    statusFilter === key
+                      ? 'bg-indigo-600/25 text-indigo-300 border border-indigo-500/40'
+                      : 'bg-surface/60 text-zinc-400 hover:text-zinc-200 border border-transparent'
+                  }`}
+                >
+                  {t(labelKey)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {showQueueBar && (
           <div
             className="p-2.5 rounded-lg bg-indigo-950/35 border border-indigo-500/35 space-y-1.5 text-xs"
@@ -304,22 +424,13 @@ export const Sidebar: React.FC = () => {
 
         {selectedJobIds.size > 0 && (
           <div
-            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-rose-950/30 border border-rose-500/30 text-xs"
+            className="flex flex-col gap-1.5 px-2.5 py-2 rounded-lg bg-rose-950/30 border border-rose-500/30 text-xs"
             data-testid="sidebar-bulk-bar"
           >
-            <span className="text-[11px] font-medium text-rose-200 truncate">
-              {t('sidebar.selectedCount', { count: selectedJobIds.size })}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={handleDeleteSelected}
-                disabled={deletingBulk}
-                data-testid="sidebar-delete-selected-btn"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {deletingBulk ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
-                <span>{t('sidebar.deleteSelected', { count: selectedJobIds.size })}</span>
-              </button>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-rose-200 truncate">
+                {t('sidebar.selectedCount', { count: selectedJobIds.size })}
+              </span>
               <button
                 onClick={() => {
                   setSelectedJobIds(new Set());
@@ -332,13 +443,59 @@ export const Sidebar: React.FC = () => {
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleBulkSaveNextToVideo}
+                disabled={bulkExportBusy || deletingBulk}
+                title={t('sidebar.bulkSaveTitle')}
+                data-testid="sidebar-bulk-save-btn"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-line text-zinc-200 text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3 h-3" />
+                <span>{t('sidebar.bulkSave')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkExportZip}
+                disabled={bulkExportBusy || deletingBulk}
+                title={t('sidebar.bulkZipTitle')}
+                data-testid="sidebar-bulk-zip-btn"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-indigo-600/80 hover:bg-indigo-500 text-white text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Archive className="w-3 h-3" />
+                <span>{t('sidebar.bulkZip')}</span>
+              </button>
+              <button
+                onClick={handleDeleteSelected}
+                disabled={deletingBulk || bulkExportBusy}
+                data-testid="sidebar-delete-selected-btn"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {deletingBulk ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
+                <span>{t('sidebar.deleteSelected', { count: selectedJobIds.size })}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {bulkFeedback && (
+          <div
+            data-testid="sidebar-bulk-feedback"
+            className="px-2.5 py-1.5 rounded-lg bg-emerald-950/40 border border-emerald-500/35 text-[11px] text-emerald-200"
+          >
+            {bulkFeedback}
           </div>
         )}
 
         {jobs.length === 0 ? (
           <div className="px-4 py-8 text-center text-zinc-400 text-xs">{t('sidebar.empty')}</div>
+        ) : filteredJobs.length === 0 ? (
+          <div className="px-4 py-8 text-center text-zinc-400 text-xs" data-testid="sidebar-no-match">
+            {t('sidebar.noFilteredMatch')}
+          </div>
         ) : (
-          jobs.map((job) => {
+          filteredJobs.map((job) => {
             const isSelected = activeJob?.id === job.id && view === 'studio';
             const isChecked = selectedJobIds.has(job.id);
             const isProcessing = isActiveStatus(job.status);

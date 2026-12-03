@@ -19,7 +19,7 @@ KEY = "AIzaSyMigrateMe1234567890"
 @pytest.fixture
 def env_and_vault(tmp_path: Path, monkeypatch):
     env = tmp_path / ".env"
-    env.write_text(f"GEMINI_BATCH_SIZE=35\r\nGEMINI_API_KEY={KEY}\r\nPORT=8000\r\n", encoding="utf-8")
+    env.write_bytes(f"GEMINI_BATCH_SIZE=35\r\nGEMINI_API_KEY={KEY}\r\nPORT=8000\r\n".encode("utf-8"))
     storage = tmp_path / "storage"
     storage.mkdir()
     monkeypatch.setattr(cfg, "env_file_path", lambda: env)
