@@ -203,7 +203,7 @@ export const ApiKeySection: React.FC = () => {
               <a
                 href={PROVIDER_KEY_URLS[activeTab]}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 data-testid="settings-apikey-link"
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 font-medium text-[11px] transition-colors"
               >

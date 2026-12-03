@@ -49,6 +49,11 @@ export const SearchReplaceBar: React.FC<SearchReplaceBarProps> = ({
   const [preview, setPreview] = useState<ReplacePatch[] | null>(null);
   const options = { useRegex, matchCase, wholeWord };
 
+  // Clear any stale preview whenever search query or matching options change
+  React.useEffect(() => {
+    setPreview(null);
+  }, [searchTerm, useRegex, matchCase, wholeWord]);
+
   const handleReplaceAll = () => {
     if (!searchTerm.trim() || (useRegex && !!regexError)) return;
     const { regex } = buildSearchPattern(searchTerm, options);

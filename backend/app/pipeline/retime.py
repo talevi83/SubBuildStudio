@@ -87,9 +87,12 @@ def retime_cues(
         elif allow_silent_shift and _in_silence(regions, cue.start_time, cue.end_time):
             onset = _first_onset_after(regions, cue.end_time)
             if onset is not None and onset - cue.end_time <= MAX_LEAD:
-                length = cue.end_time - cue.start_time
-                cue.start_time = round(onset - PAD, 3)
-                cue.end_time = round(cue.start_time + length, 3)
+                new_silent_start = round(onset - PAD, 3)
+                nxt = next((cues[k] for k in range(i + 1, len(cues)) if not _is_skipped(cues[k])), None)
+                if nxt is None or new_silent_start + 0.5 <= nxt.start_time - CUE_GAP:
+                    length = cue.end_time - cue.start_time
+                    cue.start_time = new_silent_start
+                    cue.end_time = round(cue.start_time + length, 3)
 
         if cue.start_time != old_start:
             touched.add(i)
@@ -110,8 +113,8 @@ def _settle(cues: Sequence, touched: Set[int]) -> None:
             if cue.end_time > limit:
                 if limit - cue.start_time >= 0.5:
                     cue.end_time = round(limit, 3)
-                else:
-                    cue.end_time = round(max(cue.end_time, cue.start_time + 0.5), 3)
+                elif limit > cue.start_time:
+                    cue.end_time = round(limit, 3)
             elif cue.end_time - cue.start_time < MIN_DURATION:
                 cue.end_time = round(min(cue.start_time + MIN_DURATION, limit), 3)
         elif cue.end_time - cue.start_time < MIN_DURATION:

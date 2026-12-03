@@ -170,13 +170,16 @@ def estimate_global(
     speech_sig = _binary(speech, length, COARSE_RATE)
     results = []
     seen = set()
+    max_timeline = min(max(duration * 2.0, 300.0), 24 * 3600.0)
+    bounded_spoken = [(s, e) for s, e in spoken if e <= max_timeline] or [(s, min(e, max_timeline)) for s, e in spoken if s < max_timeline] or [(0.0, min(duration, 1.0))]
     for fps_from, fps_to in fps_pairs:
         scale = round(fps_from / fps_to, 6)
         if scale in seen:
             continue
         seen.add(scale)
-        cue_len = int(np.ceil(max(e for _, e in spoken) * scale * COARSE_RATE)) + 1
-        cue_sig = _binary(spoken, cue_len, COARSE_RATE, scale)
+        bounded_end = min(max(e for _, e in bounded_spoken), max_timeline)
+        cue_len = int(np.ceil(bounded_end * scale * COARSE_RATE)) + 1
+        cue_sig = _binary(bounded_spoken, cue_len, COARSE_RATE, scale)
         corr = _correlate(speech_sig, cue_sig)
         k = int(np.argmax(corr))
         offset = (k - cue_len) / COARSE_RATE
@@ -197,7 +200,8 @@ def chunk_offsets(
         return []
     extra: List[float] = []
     t0 = spoken[0].start
-    while t0 <= spoken[-1].end:
+    limit = min(spoken[-1].end, max(duration, 0.0))
+    while t0 <= limit:
         part = [(c.start * scale, c.end * scale) for c in spoken if t0 <= c.start < t0 + CHUNK]
         t0 += CHUNK / 2
         dur = sum(e - s for s, e in part)
@@ -241,7 +245,9 @@ def align(
         raise ValueError("No cues to align")
     speech = merge_intervals(speech)
     reference = merge_intervals(reference)
-    total = max(duration, max(c.end for c in cues)) + 5.0
+    max_timeline = min(max(duration * 2.0, 300.0), 48 * 3600.0)
+    cue_max = max((c.end for c in cues if c.end <= max_timeline), default=0.0)
+    total = min(max(duration, cue_max) + 5.0, 48 * 3600.0)
     speech_f = _Integral(speech, total)
     onset_f = _Onsets(speech, total)
     ref_f = _Integral(reference, total) if reference else None

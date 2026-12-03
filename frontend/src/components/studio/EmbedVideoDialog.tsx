@@ -112,16 +112,29 @@ export const EmbedVideoDialog: React.FC<Props> = ({ jobId, isUpload, hasTranslat
   useEffect(() => {
     if (!running || !status?.task_id) return;
     const taskId = status.task_id;
-    const timer = setInterval(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const poll = () => {
       api
         .getEmbedVideoStatus(jobId, taskId)
-        .then(setStatus)
+        .then((next) => {
+          if (!alive) return;
+          setStatus(next);
+          if (next.state === 'running') {
+            timer = setTimeout(poll, 700);
+          }
+        })
         .catch((e) => {
+          if (!alive) return;
           setError(e instanceof Error ? e.message : String(e));
           setStatus(null);
         });
-    }, 700);
-    return () => clearInterval(timer);
+    };
+    timer = setTimeout(poll, 700);
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+    };
   }, [jobId, running, status?.task_id]);
 
   // An uploaded video's copy is handed over as a download as soon as it is ready

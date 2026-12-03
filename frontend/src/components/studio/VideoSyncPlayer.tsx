@@ -229,8 +229,11 @@ export const VideoSyncPlayer: React.FC = () => {
         return i >= 0 ? sorted[i] : undefined;
       };
 
-      switch (e.key) {
+      const keyCode = e.code || e.key;
+      switch (keyCode) {
+        case 'Space':
         case ' ':
+        case 'KeyK':
         case 'k':
           e.preventDefault();
           // A focused button would also "click" on Space keyup (e.g. Retranslate) — drop focus
@@ -245,6 +248,7 @@ export const VideoSyncPlayer: React.FC = () => {
           e.preventDefault();
           seekBy(e.shiftKey ? 0.1 : 2);
           break;
+        case 'KeyF':
         case 'f':
           toggleFullscreen();
           break;
@@ -260,13 +264,16 @@ export const VideoSyncPlayer: React.FC = () => {
             // Between lines: "next" is the first line starting after the playhead, "previous" the one before it
             const found = sorted.findIndex((s) => s.start_time > v.currentTime);
             const after = found < 0 ? sorted.length : found;
-            pos = e.key === 'ArrowDown' ? after - 1 : after;
+            pos = keyCode === 'ArrowDown' ? after - 1 : after;
           }
-          const next = sorted[Math.max(0, Math.min(sorted.length - 1, pos + (e.key === 'ArrowDown' ? 1 : -1)))];
+          const next = sorted[Math.max(0, Math.min(sorted.length - 1, pos + (keyCode === 'ArrowDown' ? 1 : -1)))];
           state.setSelectedSegmentIndex(next.index);
           v.currentTime = next.start_time;
+          setCurrentTime(next.start_time);
+          setVideoCurrentTime(next.start_time);
           break;
         }
+        case 'KeyS':
         case 's':
         case 'S': {
           // Split the line under the playhead (or the selected one) at the playhead
@@ -279,12 +286,14 @@ export const VideoSyncPlayer: React.FC = () => {
           }
           break;
         }
+        case 'KeyN':
         case 'n':
         case 'N':
           e.preventDefault();
           v.pause();
           state.openInsert({ time: v.currentTime });
           break;
+        case 'BracketLeft':
         case '[': {
           const seg = target();
           if (seg?.id && v.currentTime < seg.end_time) {
@@ -292,6 +301,7 @@ export const VideoSyncPlayer: React.FC = () => {
           }
           break;
         }
+        case 'BracketRight':
         case ']': {
           const seg = target();
           if (seg?.id && v.currentTime > seg.start_time) {
@@ -501,7 +511,7 @@ export const VideoSyncPlayer: React.FC = () => {
                   )}
                   {displayTrans && (
                     <p
-                      dir={isRtlTarget ? 'rtl' : 'ltr'}
+                      dir={isRtlTarget || containsRtl(displayTrans) ? 'rtl' : 'ltr'}
                       className="font-medium whitespace-pre-line"
                       style={{ color: subtitleStyle.textColor, textShadow: overlayTextShadow }}
                     >
@@ -548,7 +558,7 @@ export const VideoSyncPlayer: React.FC = () => {
                   )}
                   {displayTrans && (
                     <p
-                      dir={isRtlTarget ? 'rtl' : 'ltr'}
+                      dir={isRtlTarget || containsRtl(displayTrans) ? 'rtl' : 'ltr'}
                       className="font-medium whitespace-pre-line"
                       style={{ color: subtitleStyle.textColor, textShadow: overlayTextShadow }}
                     >

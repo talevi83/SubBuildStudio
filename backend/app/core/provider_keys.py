@@ -9,6 +9,7 @@ fallback to ``GEMINI_API_KEY`` from ``.env``.
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import logging
 import os
@@ -74,6 +75,17 @@ def normalize_base_url(provider: ProviderName, base_url: Optional[str]) -> Optio
     parsed = urlparse(raw)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError(f"Invalid base URL '{base_url}': must start with http:// or https://")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Invalid base URL: embedded credentials are not allowed")
+    host = (parsed.hostname or "").strip().rstrip(".")
+    if not host:
+        raise ValueError(f"Invalid base URL '{base_url}': missing hostname")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and (ip.is_link_local or ip.is_unspecified or ip.is_multicast):
+        raise ValueError(f"Invalid base URL '{base_url}': link-local and unspecified addresses are not allowed")
     return raw
 
 
@@ -429,7 +441,16 @@ def update_key(
             target["verified_at"] = None
             target["last_error"] = None
         if base_url is not None:
-            target["base_url"] = normalize_base_url(prov, base_url)
+            next_url = normalize_base_url(prov, base_url)
+            prev_url = normalize_base_url(prov, target.get("base_url"))
+            if next_url != prev_url:
+                prev_p = urlparse(prev_url) if prev_url else None
+                next_p = urlparse(next_url) if next_url else None
+                prev_origin = (prev_p.scheme, prev_p.netloc) if prev_p else None
+                next_origin = (next_p.scheme, next_p.netloc) if next_p else None
+                if next_origin != prev_origin and target.get("api_key") and api_key is None:
+                    raise ValueError("Changing base_url requires re-entering the API key.")
+            target["base_url"] = next_url
         if is_default:
             for r in rows:
                 if r.get("provider") == prov:

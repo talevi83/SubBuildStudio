@@ -162,6 +162,7 @@ def download_server_log():
     """The backend's own log (previous rotation included), for troubleshooting."""
     from datetime import datetime
 
+    from app.core import diagnostics
     from app.core.job_logging import server_log_path
 
     current = server_log_path()
@@ -170,7 +171,10 @@ def download_server_log():
     for path in (previous, current):
         if path.exists():
             parts.append(path.read_text(encoding="utf-8", errors="replace"))
-    content = "".join(parts) or "(The server log is empty.)\n"
+    content = diagnostics.redact(
+        "".join(parts) or "(The server log is empty.)\n",
+        extra_secrets=diagnostics._known_secrets(),
+    )
     name = f"subbuild-server-{datetime.now():%Y%m%d-%H%M}.log"
     return Response(
         content=content.encode("utf-8"),

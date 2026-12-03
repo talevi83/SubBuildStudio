@@ -47,7 +47,6 @@ export const findSegmentAt = (segments: SubtitleSegment[], time: number): number
   let fallback = -1;
   for (let i = hi; i >= 0; i--) {
     const seg = segments[i];
-    if (time - seg.start_time > 30) break;
     if (time >= seg.start_time && time <= seg.end_time) {
       if (seg.segment_type !== 'ON_SCREEN') return i;
       if (fallback === -1) fallback = i;
@@ -56,9 +55,14 @@ export const findSegmentAt = (segments: SubtitleSegment[], time: number): number
   return fallback;
 };
 
+const NON_TYPING_INPUTS = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file']);
+
 export const isTypingTarget = (target: EventTarget | null) => {
   const el = target as HTMLElement | null;
   if (!el) return false;
   const tag = el.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+  if (tag === 'INPUT') {
+    return !NON_TYPING_INPUTS.has(((el as HTMLInputElement).type || '').toLowerCase());
+  }
+  return tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
 };

@@ -40,7 +40,7 @@ def cookie_name_for_port(port: int) -> str:
 COOKIE_NAME = cookie_name_for_port(settings.port)
 HEADER_NAME = "x-subbuild-token"
 
-_env_token = (os.environ.get("SUBBUILD_TOKEN") or "").strip()
+_env_token = (os.environ.pop("SUBBUILD_TOKEN", None) or "").strip()
 # True when nobody handed us a token: main.py then prints the link to open the studio
 TOKEN_GENERATED = not _env_token
 SESSION_TOKEN = _env_token or secrets.token_urlsafe(32)

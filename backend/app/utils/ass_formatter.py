@@ -225,7 +225,7 @@ def _build_highlight_events(
         return [f"Dialogue: 0,{format_ass_timestamp(start_time)},{format_ass_timestamp(end_time)},{style_name},{actor_name},0,0,0,,{body}"]
 
     # highlight_mode == "word": emit one Dialogue slice per active word keeping the full sentence visible
-    hi_bgr = _hex_to_ass_bgr(cfg.highlight_color, "15CCFA")
+    hi_bgr = _hex_to_ass_bgr(cfg.highlight_color, "FACC15")
     base_bgr = _hex_to_ass_bgr(base_hex_color, "FFFFFF")
     base_bold_num = 1 if cfg.bold else 0
     events: List[str] = []

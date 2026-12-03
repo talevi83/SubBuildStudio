@@ -44,7 +44,17 @@ async def probe_media_file(file_path: str) -> ProbeResponse:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    stdout, stderr = await process.communicate()
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=60.0)
+    except asyncio.TimeoutError:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        raise RuntimeError("ffprobe timed out while inspecting the media file")
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
 
     if process.returncode != 0:
         err = stderr.decode(errors="ignore") if stderr else "Unknown ffprobe error"

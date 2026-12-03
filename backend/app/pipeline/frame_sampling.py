@@ -108,6 +108,7 @@ async def sample_frames(
     process = await asyncio.create_subprocess_exec(
         *command, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
     )
+    stderr_task = asyncio.ensure_future(process.stderr.read()) if process.stderr else None
     try:
         while True:
             try:
@@ -120,8 +121,17 @@ async def sample_frames(
         if process.returncode is None:
             process.kill()
             await process.wait()
+        if stderr_task is not None and not stderr_task.done():
+            stderr_task.cancel()
+        if stderr_task is not None:
+            try:
+                stderr_bytes = await stderr_task
+            except (asyncio.CancelledError, Exception):
+                stderr_bytes = b""
+        else:
+            stderr_bytes = b""
     if process.returncode != 0:
-        err = (await process.stderr.read()).decode(errors="ignore") if process.stderr else ""
+        err = stderr_bytes.decode(errors="ignore")
         raise RuntimeError(f"Frame sampling failed: {err[-500:]}")
 
     jpgs = sorted(out_dir.glob("f_*.jpg"))
@@ -276,6 +286,7 @@ async def _run_cancellable(command: List[str], ctx: PipelineContext) -> None:
     process = await asyncio.create_subprocess_exec(
         *command, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
     )
+    stderr_task = asyncio.ensure_future(process.stderr.read()) if process.stderr else None
     try:
         while True:
             try:
@@ -288,8 +299,17 @@ async def _run_cancellable(command: List[str], ctx: PipelineContext) -> None:
         if process.returncode is None:
             process.kill()
             await process.wait()
+        if stderr_task is not None and not stderr_task.done():
+            stderr_task.cancel()
+        if stderr_task is not None:
+            try:
+                stderr_bytes = await stderr_task
+            except (asyncio.CancelledError, Exception):
+                stderr_bytes = b""
+        else:
+            stderr_bytes = b""
     if process.returncode != 0:
-        err = (await process.stderr.read()).decode(errors="ignore") if process.stderr else ""
+        err = stderr_bytes.decode(errors="ignore")
         raise RuntimeError(f"ffmpeg failed: {err[-500:]}")
 
 

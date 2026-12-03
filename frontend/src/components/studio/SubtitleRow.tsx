@@ -510,14 +510,14 @@ const SubtitleRowInner: React.FC<SubtitleRowProps> = ({
         className={`py-2 px-3 font-mono-time text-[11px] whitespace-nowrap ${
           overlapsNeighbor ? 'text-amber-300' : 'text-zinc-400'
         }`}
-        title={overlapsNeighbor ? 'Time overlaps an adjacent subtitle' : undefined}
+        title={overlapsNeighbor ? t('table.timeOverlap') : undefined}
         onClick={(e) => e.stopPropagation()}
         dir="ltr"
       >
         <div className="space-y-1">
           <div className="flex items-center gap-1">
             {overlapsNeighbor && (
-              <AlertTriangle className="w-3 h-3 text-amber-400 flex-shrink-0" aria-label="Time overlaps an adjacent subtitle" />
+              <AlertTriangle className="w-3 h-3 text-amber-400 flex-shrink-0" aria-label={t('table.timeOverlap')} />
             )}
             <span className="text-zinc-500 text-[9px]">{t('table.in')}</span>
             <EditableTimecode

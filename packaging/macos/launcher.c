@@ -26,8 +26,19 @@ static void fail(const char *what) {
     fprintf(stderr, "SubBuild Studio: %s\n", what);
 }
 
-static void join(char *out, size_t size, const char *a, const char *b) {
-    snprintf(out, size, "%s/%s", a, b);
+static int join(char *out, size_t size, const char *a, const char *b) {
+    int n = snprintf(out, size, "%s/%s", a, b);
+    if (n < 0 || (size_t)n >= size) {
+        fail("path too long");
+        return -1;
+    }
+    return 0;
+}
+
+static void parent_dir(const char *path, char *out, size_t size) {
+    char tmp[PATH_MAX];
+    strlcpy(tmp, path, sizeof(tmp));
+    strlcpy(out, dirname(tmp), size);
 }
 
 int main(int argc, char **argv) {
@@ -45,18 +56,17 @@ int main(int argc, char **argv) {
 
     /* .../SubBuild Studio.app/Contents/MacOS/<exe>  ->  Contents, then the bundle itself */
     char macos_dir[PATH_MAX], contents[PATH_MAX], bundle[PATH_MAX];
-    strlcpy(macos_dir, exe, sizeof(macos_dir));
-    strlcpy(macos_dir, dirname(macos_dir), sizeof(macos_dir));
-    strlcpy(contents, macos_dir, sizeof(contents));
-    strlcpy(contents, dirname(contents), sizeof(contents));
-    strlcpy(bundle, contents, sizeof(bundle));
-    strlcpy(bundle, dirname(bundle), sizeof(bundle));
+    parent_dir(exe, macos_dir, sizeof(macos_dir));
+    parent_dir(macos_dir, contents, sizeof(contents));
+    parent_dir(contents, bundle, sizeof(bundle));
 
     char resources[PATH_MAX], python_home[PATH_MAX], python_exe[PATH_MAX], launcher[PATH_MAX];
-    join(resources, sizeof(resources), contents, "Resources");
-    join(python_home, sizeof(python_home), resources, "python");
-    join(python_exe, sizeof(python_exe), python_home, "bin/python3.12");
-    join(launcher, sizeof(launcher), resources, "app/packaging/launcher.py");
+    if (join(resources, sizeof(resources), contents, "Resources") != 0 ||
+        join(python_home, sizeof(python_home), resources, "python") != 0 ||
+        join(python_exe, sizeof(python_exe), python_home, "bin/python3.12") != 0 ||
+        join(launcher, sizeof(launcher), resources, "app/packaging/launcher.py") != 0) {
+        return 1;
+    }
 
     /* A clean, predictable interpreter: ignore a Python set up in the user's shell, never write
        .pyc files into the (signed, often read-only) bundle, and use UTF-8 regardless of locale. */

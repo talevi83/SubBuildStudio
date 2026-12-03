@@ -28,6 +28,7 @@ _NORM_FLOOR = 800  # Minimum int16 scale so near-silence does not blow up into f
 
 # Serialize duplicate concurrent extractions for the same job without blocking the event loop
 _job_locks: Dict[str, asyncio.Lock] = {}
+_job_lock_refs: Dict[str, int] = {}
 
 
 def cache_path(job_id: str) -> Path:
@@ -193,6 +194,7 @@ async def get_or_create_waveform(
         return cached
 
     lock = _job_locks.setdefault(job_id, asyncio.Lock())
+    _job_lock_refs[job_id] = _job_lock_refs.get(job_id, 0) + 1
     try:
         async with lock:
             return await asyncio.to_thread(
@@ -205,5 +207,9 @@ async def get_or_create_waveform(
                 duration,
             )
     finally:
-        if not lock.locked():
+        remaining = _job_lock_refs.get(job_id, 1) - 1
+        if remaining <= 0:
+            _job_lock_refs.pop(job_id, None)
             _job_locks.pop(job_id, None)
+        else:
+            _job_lock_refs[job_id] = remaining

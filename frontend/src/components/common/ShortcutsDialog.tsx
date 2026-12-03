@@ -48,6 +48,7 @@ export const ShortcutsDialog: React.FC = () => {
         return;
       }
       if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return;
+      if (!useUiStore.getState().shortcutsOpen && document.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
       setOpen(!useUiStore.getState().shortcutsOpen);
     };

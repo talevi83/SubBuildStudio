@@ -73,7 +73,10 @@ async def make_creator_pack(job_id: str, req: CreatorPackRequest, session: Sessi
 
     pack["generated_at"] = datetime.now(timezone.utc).isoformat()
     pack["from_translation"] = translated
-    session.refresh(job)
+    session.expire_all()
+    job = session.get(Job, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
     job.creator_pack_json = json.dumps(pack, ensure_ascii=False)
     if usage.has_activity():
         total = UsageTracker()

@@ -37,6 +37,9 @@ MAX_FILE_BYTES = 200 * 1024 * 1024
 MAX_JSON_BYTES = 400 * 1024 * 1024
 MAX_SEGMENTS = 50_000
 MAX_HISTORY = history.MAX_ENTRIES
+MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
+MAX_TOTAL_HISTORY_BYTES = 16 * 1024 * 1024
+_SQLITE_IN_CHUNK = 500
 
 # Never leave the computer, never come in: ids, run state, secrets, paths of this machine's storage
 _JOB_NOT_EXPORTED = {
@@ -149,6 +152,9 @@ def _clean_job_fields(raw: Any) -> Dict[str, Any]:
             out[name] = value[:200_000] if isinstance(value, str) else value
     if not isinstance(out.get("file_name"), str) or not out["file_name"].strip():
         raise BundleError("The project file is damaged (no video name)")
+    from app.utils.filenames import safe_basename
+
+    out["file_name"] = safe_basename(out["file_name"], fallback="project.mp4")
     return out
 
 
@@ -219,17 +225,36 @@ def read_bundle(data: bytes) -> Dict[str, Any]:
     for raw_seg in segments_raw:
         seg = _clean_segment(raw_seg)
         old_id = raw_seg.get("id")
-        seg["_old_id"] = old_id if isinstance(old_id, int) and not isinstance(old_id, bool) else None
+        seg["_old_id"] = (
+            old_id
+            if isinstance(old_id, int) and not isinstance(old_id, bool) and 1 <= old_id <= (1 << 63) - 1
+            else None
+        )
         segments.append(seg)
 
     entries = []
+    total_history_bytes = 0
+    max_b64_len = (MAX_SNAPSHOT_BYTES * 4) // 3 + 64
     for e in (doc.get("history") or [])[-MAX_HISTORY:]:
         if not isinstance(e, dict) or not isinstance(e.get("snapshot"), str) or not isinstance(e.get("action"), str):
             continue
+        if len(e["snapshot"]) > max_b64_len:
+            continue
         try:
-            rows = json.loads(zlib.decompress(base64.b64decode(e["snapshot"], validate=True), bufsize=1 << 20))
+            blob = base64.b64decode(e["snapshot"], validate=True)
+            decomp = zlib.decompressobj()
+            raw_snap = decomp.decompress(blob, MAX_SNAPSHOT_BYTES + 1)
+            if len(raw_snap) > MAX_SNAPSHOT_BYTES or decomp.unconsumed_tail:
+                continue
+            raw_snap += decomp.flush(MAX_SNAPSHOT_BYTES + 1 - len(raw_snap))
+            if len(raw_snap) > MAX_SNAPSHOT_BYTES or not decomp.eof:
+                continue
+            total_history_bytes += len(raw_snap)
+            if total_history_bytes > MAX_TOTAL_HISTORY_BYTES:
+                continue
+            rows = json.loads(raw_snap)
         except Exception:
-            continue  # a damaged step is dropped; the project still opens
+            continue  # a damaged or oversized step is dropped; the project still opens
         if not isinstance(rows, list) or len(rows) > MAX_SEGMENTS:
             continue
         try:
@@ -281,23 +306,24 @@ def import_project(data: bytes, video_path: Optional[str] = None) -> str:
     from pathlib import Path
 
     bundle = read_bundle(data)
-    fields = bundle["job"]
+    fields = dict(bundle["job"])
+    # Untrusted bundles must never auto-write files next to an arbitrary path on import
+    fields["auto_save_srt"] = False
     path = (video_path or "").strip().strip('"').strip("'")
     if path:
-        resolved = check_local_video(path)
+        resolved: Optional[Any] = check_local_video(path)
     else:
         original = str(fields.get("video_path") or "")
         try:
             resolved = check_local_video(original) if original else None
         except ValueError:
             resolved = None
-        if resolved is None:
-            resolved = original or fields["file_name"]
 
+    resolved_str = str(resolved) if resolved is not None else ""
     job_id = f"job_{uuid.uuid4().hex[:10]}"
     with Session(engine) as session:
         job = Job(
-            **{**fields, "video_path": str(resolved)},
+            **{**fields, "video_path": resolved_str},
             id=job_id,
             is_upload=False,
             status=JobStatus(bundle["status"]),
@@ -306,9 +332,9 @@ def import_project(data: bytes, video_path: Optional[str] = None) -> str:
             created_at=_now(),
             updated_at=_now(),
         )
-        if Path(str(resolved)).is_file():
+        if resolved is not None and Path(resolved_str).is_file():
             try:
-                job.file_size = Path(str(resolved)).stat().st_size
+                job.file_size = Path(resolved_str).stat().st_size
             except OSError:
                 pass
         session.add(job)
@@ -316,14 +342,19 @@ def import_project(data: bytes, video_path: Optional[str] = None) -> str:
 
         # Keep each line's id when it is free here, so the history's steps still name the same lines
         wanted = [s["_old_id"] for s in bundle["segments"] if s["_old_id"] is not None]
-        taken = set(session.exec(select(SubtitleSegmentRecord.id).where(SubtitleSegmentRecord.id.in_(wanted))).all()) if wanted else set()
+        taken: set[int] = set()
+        for i in range(0, len(wanted), _SQLITE_IN_CHUNK):
+            chunk = wanted[i : i + _SQLITE_IN_CHUNK]
+            taken.update(session.exec(select(SubtitleSegmentRecord.id).where(SubtitleSegmentRecord.id.in_(chunk))).all())
+        assigned_ids: set[int] = set()
         id_map: Dict[int, int] = {}
         records = []
         for seg in bundle["segments"]:
             old_id = seg.pop("_old_id")
             record = SubtitleSegmentRecord(job_id=job_id, **seg)
-            if old_id is not None and old_id not in taken and old_id not in id_map:
+            if old_id is not None and old_id not in taken and old_id not in assigned_ids:
                 record.id = old_id
+                assigned_ids.add(old_id)
             session.add(record)
             records.append((old_id, record))
         session.flush()

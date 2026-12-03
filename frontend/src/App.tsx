@@ -217,10 +217,10 @@ export const App: React.FC = () => {
                 <VideoSyncPlayer key={`${activeJob.id}:${activeJob.video_path}`} />
               </div>
               <div className="lg:col-span-7 h-full min-h-0">
-                <SubtitleTable />
+                <SubtitleTable key={activeJob.id} />
               </div>
             </div>
-            <ExportToolbar />
+            <ExportToolbar key={activeJob.id} />
           </div>
         ) : (
           <div className="flex-1 overflow-y-auto p-8">
