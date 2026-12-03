@@ -88,6 +88,13 @@ def derive_title_prompt(file_name: Optional[str]) -> Optional[str]:
         cleaned,
         flags=re.IGNORECASE,
     )
+    # Strip season/episode tokens (S01E06, 1x06, Ep06) so they never leak into Whisper's prompt.
+    cleaned = re.sub(
+        r"\b(?:s\d{1,3}(?:e\d{1,3})+|\d{1,2}x\d{2,3}|season\s*\d{1,3}|ep(?:isode)?\s*\d{1,3})\b",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" -_.,;:")
     # Format trailing release year nicely: "The Uprising 2026" -> "The Uprising (2026)"
     m_year = re.match(r"^(.+?)\s+\(?((?:19|20)\d{2})\)?$", cleaned)
@@ -168,6 +175,25 @@ def build_whisper_initial_prompt(
         if lang in ("auto", "none", "", "en", "english"):
             parts.append(TACTICAL_PRIMER)
     return " ".join(parts) if parts else None
+
+
+def resolve_whisper_initial_prompt(
+    initial_prompt: Optional[str],
+    context_notes: Optional[str],
+    language: Optional[str],
+    comms_boost: bool = False,
+    file_name: Optional[str] = None,
+) -> Tuple[Optional[str], bool]:
+    """Return ``(prompt_text, is_auto_title_prompt)`` for Whisper decoding and echo filtering."""
+    has_user_notes = any(_sanitize_prompt_for_audio(c, language) for c in (initial_prompt, context_notes))
+    prompt = build_whisper_initial_prompt(
+        initial_prompt=initial_prompt,
+        context_notes=context_notes,
+        language=language,
+        comms_boost=comms_boost,
+        file_name=file_name,
+    )
+    return prompt, bool(prompt and not has_user_notes and not comms_boost and file_name)
 
 
 def build_comms_prompt(context_notes: Optional[str], language: Optional[str]) -> Optional[str]:
@@ -324,13 +350,15 @@ class FasterWhisperTranscriber(BaseTranscriber):
             )
             if not lang_arg or lang_arg.lower() in ("en", "english"):
                 common["hotwords"] = TACTICAL_HOTWORDS
-        prompt = build_whisper_initial_prompt(
+        prompt, is_auto_title_prompt = resolve_whisper_initial_prompt(
             initial_prompt=self.initial_prompt,
             context_notes=self.context_notes,
             language=lang_arg,
             comms_boost=self.comms_boost,
             file_name=self.file_name or audio_path,
         )
+        self._active_prompt = prompt
+        self._active_prompt_is_auto_title = is_auto_title_prompt
         if prompt:
             common["initial_prompt"] = prompt
         if batched:
@@ -374,9 +402,15 @@ class FasterWhisperTranscriber(BaseTranscriber):
             emitted = 0
             # segments_iter is lazy: decoding happens while we iterate, so breaking
             # out of the loop really stops the GPU work.
-            from app.pipeline.gap_recovery import is_watermark_hallucination
+            from app.pipeline.gap_recovery import (
+                is_hallucinated_loop,
+                is_prompt_echo,
+                is_watermark_hallucination,
+            )
             from app.utils.text_rules import has_spoken_content
 
+            active_prompt = getattr(self, "_active_prompt", None)
+            is_auto_title_prompt = bool(getattr(self, "_active_prompt_is_auto_title", False))
             try:
                 for s in segments_iter:
                     if _should_stop():
@@ -387,6 +421,9 @@ class FasterWhisperTranscriber(BaseTranscriber):
                         continue  # empty or punctuation-only ("...", ". .") breath/noise artifact
                     if is_watermark_hallucination(seg_text, float(s.start), float(info.duration or 0.0) or None):
                         logger.info(f"Filtered watermark/outro hallucination at {s.start:.1f}-{s.end:.1f}s: {seg_text[:70]!r}")
+                        continue
+                    if is_prompt_echo(seg_text, active_prompt, exact_match=is_auto_title_prompt) or is_hallucinated_loop(seg_text):
+                        logger.info(f"Filtered prompt-echo/loop hallucination at {s.start:.1f}-{s.end:.1f}s: {seg_text[:70]!r}")
                         continue
                     words = [
                         TranscribedWord(

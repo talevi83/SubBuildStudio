@@ -26,6 +26,7 @@ from app.providers.transcription.faster_whisper import (
     COMMS_NO_SPEECH_THRESHOLD,
     TACTICAL_HOTWORDS,
     build_whisper_initial_prompt,
+    resolve_whisper_initial_prompt,
 )
 
 logger = logging.getLogger(__name__)
@@ -277,13 +278,15 @@ class WhisperXProvider(BaseTranscriber):
             if not lang_arg or lang_arg.lower() in ("en", "english"):
                 asr_options["hotwords"] = TACTICAL_HOTWORDS
 
-        prompt = build_whisper_initial_prompt(
+        prompt, is_auto_title_prompt = resolve_whisper_initial_prompt(
             initial_prompt=self.initial_prompt,
             context_notes=self.context_notes,
             language=lang_arg,
             comms_boost=self.comms_boost,
             file_name=self.file_name or audio_path,
         )
+        self._active_prompt = prompt
+        self._active_prompt_is_auto_title = is_auto_title_prompt
         if prompt:
             asr_options["initial_prompt"] = prompt
         return asr_options
@@ -454,8 +457,15 @@ class WhisperXProvider(BaseTranscriber):
         # ------------------------------------------------------------------
         # Convert output to SubBuild Studio RawSegment / TranscribedWord format
         # ------------------------------------------------------------------
-        from app.pipeline.gap_recovery import is_watermark_hallucination
+        from app.pipeline.gap_recovery import (
+            is_hallucinated_loop,
+            is_prompt_echo,
+            is_watermark_hallucination,
+        )
         from app.utils.text_rules import has_spoken_content
+
+        active_prompt = asr_options.get("initial_prompt") or getattr(self, "_active_prompt", None)
+        is_auto_title_prompt = bool(getattr(self, "_active_prompt_is_auto_title", False))
 
         try:
             media_duration = float(len(audio)) / 16000.0  # whisperx.load_audio always resamples to 16 kHz
@@ -498,6 +508,12 @@ class WhisperXProvider(BaseTranscriber):
             if is_watermark_hallucination(seg_text, float(seg.get("start") or 0.0), media_duration):
                 logger.info(
                     f"Filtered watermark/outro hallucination at {float(seg.get('start') or 0):.1f}-"
+                    f"{float(seg.get('end') or 0):.1f}s: {seg_text[:70]!r}"
+                )
+                continue
+            if is_prompt_echo(seg_text, active_prompt, exact_match=is_auto_title_prompt) or is_hallucinated_loop(seg_text):
+                logger.info(
+                    f"Filtered prompt-echo/loop hallucination at {float(seg.get('start') or 0):.1f}-"
                     f"{float(seg.get('end') or 0):.1f}s: {seg_text[:70]!r}"
                 )
                 continue
