@@ -139,6 +139,14 @@ SubBuild Studio is meant for video you have the right to work on: videos you mad
 
 18. **🔔 Notifications & 🐞 Report a Problem:** a chime and a system notification (tray toast in the desktop app, browser notification otherwise) when a project finishes while you work elsewhere (Settings → System). **Report a problem** (Settings, or any error message) opens a GitHub issue filled in with your description plus version, system, GPU and the recent log - previewed before sending and scrubbed of API keys, tokens, e-mail addresses and your user name.
 
+19. **⏯ Queue that survives a restart, with Pause:** projects still waiting their turn (a batch of episodes, a watch folder, "Also translate to" copies) stay queued when the app is closed, crashes or updates, and start again on the next launch instead of being marked failed. **Pause queue** in the sidebar holds the waiting projects (running ones finish normally); the choice is kept across restarts (`core/queue_control.py`, `GET/PUT /api/system/queue`).
+
+20. **💾 Automatic project backups (`core/db_backup.py`):** a consistent copy of the projects database (SQLite online backup, safe in WAL mode) is made every day, the newest 7 are kept (`SUBBUILD_DB_BACKUPS_KEEP`). Settings → System lists them, **Back up now**, and **Restore** - carried out on the next start, after the current state is itself saved as a backup.
+
+21. **👋 Welcome tour & editor comfort:** a 4-step tour on the first start (what the app does, the speech model that fits this computer's GPU / CPU with one-click apply, whether translation is ready) - again any time from Help. **Spell check** while editing subtitles in each column's language (Settings → System → Editor). **Export / Import CSV** in *Characters & terms* to keep a series bible in Excel or Google Sheets (formula-safe, UTF-8 with BOM, `,` or `;`). Watch folders get **Try again** for a file whose project could not start.
+
+22. **🔐 Keys stay out of logs, safer saving:** every log handler scrubs API keys and tokens (a key in a request URL never reaches `server.log`), and keys older versions wrote into log files are removed once on startup. **Save next to video** for several projects never replaces an existing subtitle file without asking, and files are named after the linked video (`Renamed.he.srt` next to `Renamed.mkv`).
+
 ---
 
 ## 🎛️ Studio Quality, Timing & Gender Tools
@@ -501,19 +509,19 @@ SubBuild Studio uses a **Multi-Layer Hybrid Test Pyramid** combining fast in-pro
 flowchart TD
     E2E["Black-Box UI E2E — Java 21 + Selenium 4 POM (+sidebarFilterActiveChipsAndPlayerControls)"]
     BAPI["Black-Box API & Security — Java 21 + RestAssured (+bulkExportZipAndBundleSecurityContract)"]
-    FE["Frontend UI & Store — Vitest + RTL (134 tests / 26 specs) + oxlint + tsc"]
+    FE["Frontend UI & Store — Vitest + RTL (144 tests / 27 specs) + oxlint + tsc"]
     PIPE["Backend API, Pipeline & Security — Pytest (528 tests: 207 API + 236 Pipeline + 85 Security)"]
     UNIT["Pure Unit & Domain Rules — Pytest (389 tests)"]
     E2E --> BAPI --> FE --> PIPE --> UNIT
 ```
 
-### 1. Backend Pytest Suite (`backend/tests/`, 917 tests)
+### 1. Backend Pytest Suite (`backend/tests/`, 934 tests)
 Tests are organized into explicit architectural layers with shared builders/fakes (`tests/fixtures/`) and registered markers in `backend/pytest.ini`:
 
 ```powershell
 cd backend
 
-# Run the full suite (917 tests)
+# Run the full suite (934 tests)
 .\.venv\Scripts\python.exe -m pytest -q
 
 # Run by architectural layer or execution tag
@@ -529,11 +537,11 @@ cd backend
 - **`tests/pipeline/`**: Gender in translation on a real two-speaker video (`tests/fixtures/media/conversation_2_genders.mp4` + its script in `conversation_2_genders.json`: voice pitch, diarization, who is spoken to, and the 2nd-person re-check; the diarization test runs when the speaker model is cached in `backend/storage/models`), end-to-end pipeline on generated FFmpeg clips, Whisper threading/OOM fallback/cancellation, Gemini/LLM batching/retries/Flex tier cooldown & single-attempt re-probe (`test_flex.py`), FinOps dHash pre-filtering & Ollama local pre-tagging, OCR & tactical comms boost, foreign speech, sync alignment/burned-in detection, gap recovery, word snapping, video embedding, and per-job logging.
 - **`tests/security/`**: Per-launch session token (`X-SubBuild-Token` & HttpOnly cookie) and UNC path refusal, CSRF Origin/Fetch-Metadata & Host validation, anti-framing/CSP security headers, FFmpeg `-protocol_whitelist file` & AST audit, `Content-Length` upload limits, problem-report & log redaction, and security audit regressions (`test_security_audit_fixes.py`).
 
-### 2. Frontend Checks & Tests (`frontend/`, 134 tests across 26 test files)
+### 2. Frontend Checks & Tests (`frontend/`, 144 tests across 27 test files)
 ```powershell
 cd frontend
 npm run lint    # oxlint
-npm test        # Vitest + React Testing Library (134 tests)
+npm test        # Vitest + React Testing Library (144 tests)
 npm run build   # tsc -b + vitest run + vite build
 ```
 
@@ -562,7 +570,7 @@ mvn test -Pregression "-Dsubbuild.headless=true"
 - **Branch flow (`feature/*` → `main`):** Work is developed on feature/fix branches and merged into **`main`** via Pull Request after passing automated verification (GitHub Actions + Jenkins: pytest, frontend checks, Java RestAssured/Selenium).
 - **Self-Hosted Jenkins CI (Raspberry Pi 4 8GB, Linux `aarch64`):** Configured via [`Jenkinsfile`](Jenkinsfile) and triggered automatically on pushes and PRs to `main` via **GitHub Webhook** (plus manual parameterized runs with `JAVA_PROFILE=regression|smoke`, `RUN_BACKEND_PYTEST`, and `RUN_FRONTEND_CHECKS`).
   1. **Preflight Check:** Verifies `python3`, `node`, `npm`, `java`, `mvn`, `ffmpeg`, and `chromium`/`chromedriver`.
-  2. **Backend Pytest (`917` tests):** Provisions `backend/.venv` (filtering out `nvidia-*` CUDA packages, cached by `requirements.txt` SHA-256) and emits JUnit XML.
+  2. **Backend Pytest (`934` tests):** Provisions `backend/.venv` (filtering out `nvidia-*` CUDA packages, cached by `requirements.txt` SHA-256) and emits JUnit XML.
   3. **Frontend Checks & Build (`134` Vitest + Vite `dist`):** Runs `npm ci`, `oxlint`, `tsc -b`, `vitest run`, and `vite build` so `backend/app/main.py` serves `frontend/dist` for Selenium tests.
   4. **Java Black-Box QA (`53` baseline + 2 new regression specs / `9` smoke):** Executes `mvn -B clean test -P"${JAVA_PROFILE}" -Dsubbuild.headless=true -Dsubbuild.timeoutSeconds=30`, then publishes unified JUnit results and archives `ExtentReports` HTML + failure screenshots.
 - **Cross-Platform Driver & Headless Resolution (`TestConfig` + `DriverFactory`):** Auto-enables `--headless=new` in `CI`/`JENKINS_URL`/`GITHUB_ACTIONS` or display-less Linux environments; preserves Selenium Manager on Windows and GitHub Actions (`ubuntu-latest` `x86_64`), and automatically falls back to OS-packaged `/usr/bin/chromium` + `/usr/bin/chromedriver` on Linux ARM64 (`aarch64`).

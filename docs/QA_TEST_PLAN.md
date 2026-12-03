@@ -37,7 +37,7 @@ Running full Whisper transcription and AI translation through a browser UI for e
 
 ## 3. Suite Breakdown & Directory Layout
 
-### 3.1 Python Backend Test Suite (`backend/tests/`) — 917 Tests
+### 3.1 Python Backend Test Suite (`backend/tests/`) — 934 Tests
 Configured in [`backend/pytest.ini`](../backend/pytest.ini) with `pythonpath = .` and automated directory-based tagging in [`backend/tests/conftest.py`](../backend/tests/conftest.py).
 
 | Layer / Marker | Directory | Files | Collected Tests | Scope & Isolation |

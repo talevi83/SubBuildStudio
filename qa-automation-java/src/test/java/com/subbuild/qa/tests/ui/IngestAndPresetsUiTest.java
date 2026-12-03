@@ -27,6 +27,8 @@ class IngestAndPresetsUiTest extends BaseTest {
     @DisplayName("First-run API modal skip, ModeSwitch toggle, and local media probe with cost estimate")
     void ingestProbeAndModeSwitchFlow() {
         IngestPage ingest = openStudioRaw();
+        assertTrue(ingest.isOnboardingVisible(), "Welcome tour should open on a fresh profile with no projects");
+        ingest.dismissOnboardingIfPresent();
         assertTrue(ingest.isFirstRunModalVisible(), "First-run API key modal should appear when Gemini key is unset");
         ingest.dismissFirstRunModalIfPresent();
 
