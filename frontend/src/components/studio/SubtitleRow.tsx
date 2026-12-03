@@ -1,12 +1,12 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
-import type { SegmentPatch, SpeakerProfile, SubtitleSegment } from '../../types';
+import type { Gender, SegmentPatch, SpeakerProfile, SubtitleSegment } from '../../types';
 import { addresseeChoice, isUncertainAddressee } from './table/addressee';
 import { registerPendingFlush } from '../../store/useJobStore';
 import { CpsBadge } from './CpsBadge';
 import { virtualRowKey } from './table/useVirtualRows';
 import { formatTimecode, parseTimecode } from '../../utils/time';
 import { useT } from '../../i18n';
-import { AlertTriangle, ChevronsDown, GripVertical, Minus, Plus, Scissors, Trash2 } from 'lucide-react';
+import { AlertTriangle, ChevronsDown, GripVertical, Minus, Plus, RefreshCw, Scissors, Trash2, UserCheck } from 'lucide-react';
 
 const SAVE_DELAY_MS = 600;
 
@@ -52,6 +52,8 @@ interface SubtitleRowProps {
   onDragEnd?: () => void;
   /** Filter the table by this tag when clicking the badge */
   onFilterTag?: (tag: string) => void;
+  /** Quick 1-line retranslate from the interactive addressee popover */
+  onRetranslateRow?: (segmentId: number, gender: Gender) => void;
   /** True when this cue's time range overlaps an adjacent cue in the same lane */
   overlapsNeighbor?: boolean;
 }
@@ -62,6 +64,9 @@ type TextField = 'original_text' | 'translated_text';
  * A text cell that edits a local draft and saves after a short pause (or on blur),
  * instead of sending a request — and re-rendering the whole table — on every keystroke.
  */
+const MAX_CPL = 42;
+const MAX_LINES = 2;
+
 const EditableText: React.FC<{
   value: string;
   disabled: boolean;
@@ -70,7 +75,9 @@ const EditableText: React.FC<{
   className: string;
   onCommit: (value: string) => void;
 }> = ({ value, disabled, dir, placeholder, className, onCommit }) => {
+  const t = useT();
   const [draft, setDraft] = useState(value);
+  const [focused, setFocused] = useState(false);
   const dirty = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latest = useRef(value);
@@ -109,23 +116,52 @@ const EditableText: React.FC<{
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const lines = draft.split('\n');
+  const lengths = lines.map((l) => l.length);
+  const maxLen = Math.max(0, ...lengths);
+  const overLimits = maxLen > MAX_CPL || lines.length > MAX_LINES;
+  const showCounter = draft.length > 0 && (focused || overLimits);
+
   return (
-    <textarea
-      rows={2}
-      dir={dir}
-      value={draft}
-      disabled={disabled}
-      placeholder={placeholder}
-      onChange={(e) => {
-        dirty.current = true;
-        draftRef.current = e.target.value;
-        setDraft(e.target.value);
-        if (timer.current) clearTimeout(timer.current);
-        timer.current = setTimeout(flush, SAVE_DELAY_MS);
-      }}
-      onBlur={flush}
-      className={className}
-    />
+    <div className="relative">
+      <textarea
+        rows={2}
+        dir={dir}
+        value={draft}
+        disabled={disabled}
+        placeholder={placeholder}
+        onFocus={() => setFocused(true)}
+        onChange={(e) => {
+          dirty.current = true;
+          draftRef.current = e.target.value;
+          setDraft(e.target.value);
+          if (timer.current) clearTimeout(timer.current);
+          timer.current = setTimeout(flush, SAVE_DELAY_MS);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          flush();
+        }}
+        className={className}
+      />
+      {showCounter && (
+        <span
+          data-testid="cpl-indicator"
+          dir="ltr"
+          className={`mt-0.5 inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-mono tabular-nums ${
+            lines.length > MAX_LINES
+              ? 'bg-rose-500/15 text-rose-300 border border-rose-500/40'
+              : overLimits
+                ? 'bg-amber-500/15 text-amber-300 border border-amber-500/40'
+                : 'bg-zinc-800/80 text-zinc-400 border border-line'
+          }`}
+        >
+          {lines.length > MAX_LINES
+            ? t('table.cplLines', { lines: lines.length, max: maxLen })
+            : lengths.join(' | ')}
+        </span>
+      )}
+    </div>
   );
 };
 
@@ -229,10 +265,37 @@ const SubtitleRowInner: React.FC<SubtitleRowProps> = ({
   onDrop,
   onDragEnd,
   onFilterTag,
+  onRetranslateRow,
   overlapsNeighbor,
 }) => {
   const t = useT();
   const editable = !!seg.id;
+  const [addresseeOpen, setAddresseeOpen] = useState(false);
+  const addresseeMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!addresseeOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (addresseeMenuRef.current && !addresseeMenuRef.current.contains(e.target as Node)) {
+        setAddresseeOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAddresseeOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [addresseeOpen]);
+
+  const setRowAddressee = (choice: Gender | null) => {
+    if (!seg.id) return;
+    setAddresseeOpen(false);
+    onSave(seg.id, { addressee_gender: choice ?? '' });
+  };
 
   const commit = (field: TextField) => (value: string) => {
     if (seg.id) onSave(seg.id, { [field]: value });
@@ -472,36 +535,109 @@ const SubtitleRowInner: React.FC<SubtitleRowProps> = ({
             </select>
           </div>
         )}
-        {seg.addressee && seg.segment_type !== 'ON_SCREEN' && (
-          <div className="mt-1 flex items-center justify-center">
-            <span
-              data-testid="segment-addressee-pill"
-              data-choice={addresseeChoice(seg.addressee) || 'unknown'}
-              data-uncertain={isUncertainAddressee(seg.addressee) ? 'true' : undefined}
-              data-locked={seg.addressee.locked ? 'true' : undefined}
-              aria-label={`${t('table.addressee')}: ${t(ADDRESSEE_NAME_KEY[addresseeChoice(seg.addressee) || 'unknown'])}`}
-              title={
-                seg.addressee.locked
-                  ? t('table.addresseeTitleManual')
-                  : isUncertainAddressee(seg.addressee)
-                    ? t('table.addresseeTitleUnsure')
-                    : t('table.addresseeTitleSure', {
-                        who: seg.addressee.label || t(ADDRESSEE_NAME_KEY[addresseeChoice(seg.addressee) || 'unknown']),
-                        percent: Math.round(seg.addressee.confidence * 100),
-                      })
-              }
-              className={`inline-flex max-w-[82px] items-center gap-0.5 truncate rounded px-1 py-0.5 text-[9px] font-sans border cursor-help select-none ${
-                seg.addressee.locked
-                  ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-200'
-                  : isUncertainAddressee(seg.addressee)
-                    ? 'bg-amber-500/10 border-dashed border-amber-500/60 text-amber-200'
-                    : 'bg-zinc-800/80 border-line text-zinc-300'
-              }`}
-            >
-              {seg.addressee.locked && <span aria-hidden>🔒</span>}
-              <span aria-hidden>{ADDRESSEE_ICON[addresseeChoice(seg.addressee) || 'unknown']}</span>
-              <span className="truncate">{t(ADDRESSEE_NAME_KEY[addresseeChoice(seg.addressee) || 'unknown'])}</span>
-            </span>
+        {seg.segment_type !== 'ON_SCREEN' && (seg.addressee || editable) && (
+          <div
+            ref={addresseeMenuRef}
+            className="mt-1 flex items-center justify-center relative"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {seg.addressee ? (
+              <span
+                data-testid="segment-addressee-pill"
+                data-choice={addresseeChoice(seg.addressee) || 'unknown'}
+                data-uncertain={isUncertainAddressee(seg.addressee) ? 'true' : undefined}
+                data-locked={seg.addressee.locked ? 'true' : undefined}
+                onClick={() => {
+                  if (editable) setAddresseeOpen((v) => !v);
+                }}
+                aria-label={`${t('table.addressee')}: ${t(ADDRESSEE_NAME_KEY[addresseeChoice(seg.addressee) || 'unknown'])}`}
+                title={
+                  seg.addressee.locked
+                    ? t('table.addresseeTitleManual')
+                    : isUncertainAddressee(seg.addressee)
+                      ? t('table.addresseeTitleUnsure')
+                      : t('table.addresseeTitleSure', {
+                          who: seg.addressee.label || t(ADDRESSEE_NAME_KEY[addresseeChoice(seg.addressee) || 'unknown']),
+                          percent: Math.round(seg.addressee.confidence * 100),
+                        })
+                }
+                className={`inline-flex max-w-[82px] items-center gap-0.5 truncate rounded px-1 py-0.5 text-[9px] font-sans border select-none ${
+                  editable ? 'cursor-pointer hover:brightness-110' : 'cursor-help'
+                } ${
+                  seg.addressee.locked
+                    ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-200'
+                    : isUncertainAddressee(seg.addressee)
+                      ? 'bg-amber-500/10 border-dashed border-amber-500/60 text-amber-200'
+                      : 'bg-zinc-800/80 border-line text-zinc-300'
+                }`}
+              >
+                {seg.addressee.locked && <span aria-hidden>🔒</span>}
+                <span aria-hidden>{ADDRESSEE_ICON[addresseeChoice(seg.addressee) || 'unknown']}</span>
+                <span className="truncate">{t(ADDRESSEE_NAME_KEY[addresseeChoice(seg.addressee) || 'unknown'])}</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAddresseeOpen((v) => !v)}
+                data-testid="segment-addressee-add-btn"
+                title={t('table.addresseeSetTrigger')}
+                aria-label={t('table.addresseeSetTrigger')}
+                className="opacity-0 group-hover:opacity-100 focus:opacity-100 inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px] font-sans text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 border border-transparent hover:border-line transition-opacity cursor-pointer"
+              >
+                <UserCheck className="w-2.5 h-2.5" />
+              </button>
+            )}
+            {addresseeOpen && editable && (
+              <div
+                data-testid="addressee-popover"
+                className="absolute top-full mt-1 z-30 min-w-[140px] rounded-lg bg-surface border border-line shadow-xl p-1.5 space-y-1 text-start"
+              >
+                {(['male', 'female', 'group'] as const).map((choice) => {
+                  const active = addresseeChoice(seg.addressee) === choice;
+                  return (
+                    <button
+                      key={choice}
+                      type="button"
+                      onClick={() => setRowAddressee(choice)}
+                      data-testid={`addressee-pick-${choice}`}
+                      className={`w-full flex items-center gap-1.5 px-2 py-1 rounded text-[11px] font-sans transition-colors cursor-pointer ${
+                        active ? 'bg-indigo-600/25 text-indigo-200' : 'text-zinc-200 hover:bg-zinc-800'
+                      }`}
+                    >
+                      <span aria-hidden>{ADDRESSEE_ICON[choice]}</span>
+                      <span>{t(ADDRESSEE_NAME_KEY[choice])}</span>
+                    </button>
+                  );
+                })}
+                {seg.addressee && (
+                  <button
+                    type="button"
+                    onClick={() => setRowAddressee(null)}
+                    data-testid="addressee-pick-clear"
+                    className="w-full flex items-center gap-1.5 px-2 py-1 rounded text-[11px] font-sans text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                  >
+                    {t('table.addresseeClear')}
+                  </button>
+                )}
+                {onRetranslateRow && seg.id && addresseeChoice(seg.addressee) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const c = addresseeChoice(seg.addressee);
+                      if (seg.id && c) {
+                        setAddresseeOpen(false);
+                        onRetranslateRow(seg.id, c);
+                      }
+                    }}
+                    data-testid="addressee-retranslate-btn"
+                    className="w-full flex items-center gap-1.5 px-2 py-1 rounded text-[11px] font-sans text-amber-300 hover:bg-amber-500/15 border-t border-line/60 pt-1.5 mt-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>{t('table.addresseeRetranslateLine')}</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </td>

@@ -13,6 +13,7 @@ const GROUPS: { title: MessageKey; rows: Row[] }[] = [
       { keys: ['Space', 'K'], label: 'ux.kPlay' },
       { keys: ['←', '→'], label: 'ux.kSeek' },
       { keys: ['↑', '↓'], label: 'ux.kPrevNext' },
+      { keys: ['L'], label: 'ux.kLoop' },
       { keys: ['F'], label: 'ux.kFullscreen' },
     ],
   },
@@ -23,6 +24,7 @@ const GROUPS: { title: MessageKey; rows: Row[] }[] = [
       { keys: [']'], label: 'ux.kEnd' },
       { keys: ['S'], label: 'ux.kSplit' },
       { keys: ['N'], label: 'ux.kInsert' },
+      { keys: ['Alt+N', 'Alt+P'], label: 'ux.kNextProblem' },
     ],
   },
   {

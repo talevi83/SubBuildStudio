@@ -9,7 +9,9 @@ import { findActiveWordIndex, resolveDisplayWords } from '../../utils/wordTiming
 import { useT } from '../../i18n';
 import { WaveformTimeline } from './WaveformTimeline';
 import { SubtitleStylePopover } from './SubtitleStylePopover';
-import { Film, Play, Pause, RotateCcw, Maximize, Minimize, AlertTriangle, Keyboard, Palette } from 'lucide-react';
+import { Film, Play, Pause, RotateCcw, Maximize, Minimize, AlertTriangle, Keyboard, Palette, Volume2, VolumeX, Repeat } from 'lucide-react';
+
+const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 export const VideoSyncPlayer: React.FC = () => {
   const activeJob = useJobStore((s) => s.activeJob);
@@ -30,6 +32,54 @@ export const VideoSyncPlayer: React.FC = () => {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
   const [styleOpen, setStyleOpen] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(1);
+  const [loopSegment, setLoopSegment] = useState(false);
+  const loopSegmentRef = useRef(false);
+  useEffect(() => {
+    loopSegmentRef.current = loopSegment;
+  }, [loopSegment]);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.playbackRate = playbackRate;
+  }, [playbackRate]);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = muted;
+    v.volume = volume;
+  }, [muted, volume]);
+
+  const cyclePlaybackRate = useCallback(() => {
+    setPlaybackRate((prev) => {
+      const idx = PLAYBACK_RATES.indexOf(prev as (typeof PLAYBACK_RATES)[number]);
+      return PLAYBACK_RATES[(idx + 1) % PLAYBACK_RATES.length];
+    });
+  }, []);
+
+  const maybeLoopActiveSubtitle = useCallback((v: HTMLVideoElement): boolean => {
+    if (!loopSegmentRef.current) return false;
+    const state = useJobStore.getState();
+    const job = state.activeJob;
+    if (!job || job.segments.length === 0) return false;
+    const sorted = [...job.segments].sort((a, b) => a.start_time - b.start_time);
+    const active =
+      state.selectedSegmentIndex !== null
+        ? sorted.find((s) => s.index === state.selectedSegmentIndex)
+        : (() => {
+            const idx = findSegmentAt(sorted, Math.max(0, v.currentTime - 0.05));
+            return idx >= 0 ? sorted[idx] : undefined;
+          })();
+    if (active && v.currentTime >= active.end_time && v.currentTime <= active.end_time + 1.0) {
+      v.currentTime = active.start_time;
+      return true;
+    }
+    return false;
+  }, []);
 
   const onscreenPos = activeJob?.onscreen_position || 'top_center';
 
@@ -146,6 +196,7 @@ export const VideoSyncPlayer: React.FC = () => {
     const tick = (now: number) => {
       const v = videoRef.current;
       if (v) {
+        maybeLoopActiveSubtitle(v);
         setCurrentTime(v.currentTime);
         if (now - lastStoreUpdate > 200) {
           lastStoreUpdate = now;
@@ -156,7 +207,7 @@ export const VideoSyncPlayer: React.FC = () => {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [isPlaying, setVideoCurrentTime]);
+  }, [isPlaying, setVideoCurrentTime, maybeLoopActiveSubtitle]);
 
   // Seek only when explicitly requested (row click, shortcuts) — not on every edit.
   useEffect(() => {
@@ -171,6 +222,7 @@ export const VideoSyncPlayer: React.FC = () => {
   const syncTime = () => {
     const v = videoRef.current;
     if (!v) return;
+    maybeLoopActiveSubtitle(v);
     setCurrentTime(v.currentTime);
     setVideoCurrentTime(v.currentTime);
   };
@@ -251,6 +303,11 @@ export const VideoSyncPlayer: React.FC = () => {
         case 'KeyF':
         case 'f':
           toggleFullscreen();
+          break;
+        case 'KeyL':
+        case 'l':
+          e.preventDefault();
+          setLoopSegment((prev) => !prev);
           break;
         case 'ArrowUp':
         case 'ArrowDown': {
@@ -609,6 +666,62 @@ export const VideoSyncPlayer: React.FC = () => {
         <span className="text-[11px] font-mono-time text-zinc-400 whitespace-nowrap">
           {formatClock(currentTime)} / {formatClock(duration)}
         </span>
+
+        <button
+          type="button"
+          onClick={cyclePlaybackRate}
+          data-testid="player-speed-btn"
+          title={t('player.speedTitle')}
+          aria-label={t('player.speedTitle')}
+          className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-mono transition-colors cursor-pointer whitespace-nowrap"
+        >
+          {playbackRate}×
+        </button>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setMuted((m) => !m)}
+            data-testid="player-mute-btn"
+            title={muted ? t('player.unmute') : t('player.mute')}
+            aria-label={muted ? t('player.unmute') : t('player.mute')}
+            aria-pressed={muted}
+            className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 transition-colors cursor-pointer"
+          >
+            {muted || volume === 0 ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={muted ? 0 : volume}
+            onChange={(e) => {
+              const nextVol = Number(e.target.value);
+              setVolume(nextVol);
+              if (nextVol > 0 && muted) setMuted(false);
+            }}
+            data-testid="player-volume-slider"
+            aria-label={t('player.volume')}
+            className="w-14 accent-indigo-500 cursor-pointer hidden sm:block"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setLoopSegment((v) => !v)}
+          data-testid="player-loop-btn"
+          title={t('player.loopSegment')}
+          aria-label={t('player.loopSegment')}
+          aria-pressed={loopSegment}
+          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+            loopSegment
+              ? 'bg-indigo-600/30 text-indigo-300 border border-indigo-500/50 hover:bg-indigo-600/40'
+              : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300'
+          }`}
+        >
+          <Repeat className="w-4 h-4" />
+        </button>
 
         <button
           onClick={() => useUiStore.getState().setShortcutsOpen(true)}

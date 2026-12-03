@@ -227,7 +227,22 @@ export function fontSizePxToEmbedTier(fontSizePx: number): EmbedFontSize {
   return 'medium';
 }
 
-function load(): { language?: Language; theme?: Theme; subtitleStyle?: Partial<SubtitleStyleSettings> } {
+export const DEFAULT_STUDIO_SPLIT_RATIO = 0.42;
+export const MIN_STUDIO_SPLIT_RATIO = 0.28;
+export const MAX_STUDIO_SPLIT_RATIO = 0.65;
+
+export function clampStudioSplitRatio(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return DEFAULT_STUDIO_SPLIT_RATIO;
+  return Math.max(MIN_STUDIO_SPLIT_RATIO, Math.min(MAX_STUDIO_SPLIT_RATIO, Math.round(num * 1000) / 1000));
+}
+
+function load(): {
+  language?: Language;
+  theme?: Theme;
+  subtitleStyle?: Partial<SubtitleStyleSettings>;
+  studioSplitRatio?: number;
+} {
   try {
     return JSON.parse(getItemWithLegacy(STORAGE_KEY) || '{}');
   } catch {
@@ -235,9 +250,9 @@ function load(): { language?: Language; theme?: Theme; subtitleStyle?: Partial<S
   }
 }
 
-function save(language: Language, theme: Theme, subtitleStyle: SubtitleStyleSettings) {
+function save(language: Language, theme: Theme, subtitleStyle: SubtitleStyleSettings, studioSplitRatio: number) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ language, theme, subtitleStyle }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ language, theme, subtitleStyle, studioSplitRatio }));
   } catch {
     /* storage unavailable — preferences just won't persist */
   }
@@ -260,11 +275,13 @@ interface UiState {
   theme: Theme;
   view: View;
   subtitleStyle: SubtitleStyleSettings;
+  studioSplitRatio: number;
   setLanguage: (language: Language) => void;
   setTheme: (theme: Theme) => void;
   setView: (view: View) => void;
   setSubtitleStyle: (patch: Partial<SubtitleStyleSettings>) => void;
   resetSubtitleStyle: () => void;
+  setStudioSplitRatio: (ratio: number) => void;
   /** The keyboard shortcuts window ("?") */
   shortcutsOpen: boolean;
   setShortcutsOpen: (open: boolean) => void;
@@ -275,26 +292,32 @@ export const useUiStore = create<UiState>((set, get) => ({
   theme: saved.theme || 'dark',
   view: 'studio',
   subtitleStyle: sanitizeSubtitleStyle(saved.subtitleStyle),
+  studioSplitRatio: clampStudioSplitRatio(saved.studioSplitRatio),
   setLanguage: (language) => {
-    save(language, get().theme, get().subtitleStyle);
+    save(language, get().theme, get().subtitleStyle, get().studioSplitRatio);
     applyToDocument(language, get().theme);
     set({ language });
   },
   setTheme: (theme) => {
-    save(get().language, theme, get().subtitleStyle);
+    save(get().language, theme, get().subtitleStyle, get().studioSplitRatio);
     applyToDocument(get().language, theme);
     set({ theme });
   },
   setView: (view) => set({ view }),
   setSubtitleStyle: (patch) => {
     const next = sanitizeSubtitleStyle({ ...get().subtitleStyle, ...patch });
-    save(get().language, get().theme, next);
+    save(get().language, get().theme, next, get().studioSplitRatio);
     set({ subtitleStyle: next });
   },
   resetSubtitleStyle: () => {
     const next = { ...DEFAULT_SUBTITLE_STYLE };
-    save(get().language, get().theme, next);
+    save(get().language, get().theme, next, get().studioSplitRatio);
     set({ subtitleStyle: next });
+  },
+  setStudioSplitRatio: (ratio) => {
+    const next = clampStudioSplitRatio(ratio);
+    save(get().language, get().theme, get().subtitleStyle, next);
+    set({ studioSplitRatio: next });
   },
   shortcutsOpen: false,
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),

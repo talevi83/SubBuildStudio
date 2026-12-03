@@ -89,14 +89,14 @@ SubBuild Studio is meant for video you have the right to work on: videos you mad
    - **Speech in other languages** (e.g. a guest switching to Russian in an English interview): passages in another language are detected, sampled from the bottom third with GPU acceleration, and read from burned-in subtitles (or re-transcribed by Whisper).
 
 8. **Interactive Studio Workspace, Waveform Timeline, Virtualized Editor & Project Management:**
-   - Split-screen workspace with synced HTML5 video player (HTTP Range seeking), dual-layer subtitle overlay (simultaneous dialogue + positioned on-screen cues), seek bar, and fullscreen.
-   - **Interactive Dual-Lane Audio Waveform Timeline (`WaveformTimeline.tsx`):** Displays audio amplitude peaks (`50 peaks/s`) with zoom levels (`6s`–`60s`, buttons or mouse wheel), separate lanes for dialogue and `[ON_SCREEN]` cues, direct block move and edge-resize dragging (clamped cleanly to same-lane neighbours and persisted as a single Undo/Redo step on release), horizontal drag-to-seek, and a **live drag HUD overlay (`waveform-drag-overlay`) + canvas seek-range highlight** showing the target timestamp/time range and signed delta (`+`/`-` seconds) in real time while dragging.
-   - **60fps Virtualized Subtitle Table:** Windowed table rendering keeps only the visible viewport rows (+ overscan buffer) mounted in the DOM, paired with deferred search filtering (`useDeferredValue`) and primitive playhead index subscriptions so 2,500+ line, two-hour recordings scroll and edit with zero lag.
-   - **Quick Jump & Fast Range Selection:** Jump directly to any line number (`#1850`) or timestamp (`1:15:00`) from the table toolbar, jump to the top/bottom of the list in one click, or select all rows from row `#X` to the end (or from the start to `#X`) via the row action button, `Alt+Click` on a checkbox, or the selection bar.
-   - Keyboard: `Space` play/pause, `←/→` ±2s (`Shift` ±0.1s), `[` / `]` set the subtitle start/end to the playhead, `N` add a line at the playhead, `F` fullscreen, `Ctrl+Z` / `Ctrl+Y` undo / redo.
-   - **Add, Delete & Bulk-Delete lines:** *Add line* above the table (or `N`) opens it at the playhead, the `+` under a row number right after that row. Select individual rows, Shift-click a range, expand selection to the end, or use the **Select All checkbox** in the table header to bulk re-translate or bulk delete (`DELETE /api/jobs/{id}/segments`) selected subtitle rows with automatic renumbering.
-   - **Bulk Project Deletion & Clear All (Sidebar):** Select multiple projects in the sidebar or click **Clear All** to delete finished jobs, their cached audio/frames/logs, and their owned uploads in one action (`POST /api/jobs/bulk-delete`, `DELETE /api/jobs`).
-   - **Filter by Tag & Categorized Problems:** Dedicated tag filter dropdown (`ON_SCREEN` 📺, `COMMS` 📻, `FOREIGN` 🌐, or any tagged cue) and categorized problem filter (`All problems`, `Untranslated / failed`, `Leftover English in translation`, `Fast reading speed / CPS` — also clickable directly from the bottom warning badge).
+92:    - Split-screen workspace with a **resizable split handle** (drag or arrow keys, double-click to reset, persisted across sessions), synced HTML5 video player (HTTP Range seeking), **playback speed (`0.5×–2×`)**, **mute / volume slider**, **Loop active subtitle (`L`)**, dual-layer subtitle overlay (simultaneous dialogue + positioned on-screen cues), seek bar, and fullscreen.
+93:    - **Interactive Dual-Lane Audio Waveform Timeline (`WaveformTimeline.tsx`):** Displays audio amplitude peaks (`50 peaks/s`) with zoom levels (`6s`–`60s`, buttons or mouse wheel), separate lanes for dialogue and `[ON_SCREEN]` cues, direct block move and edge-resize dragging (clamped cleanly to same-lane neighbours and persisted as a single Undo/Redo step on release), horizontal drag-to-seek, and a **live drag HUD overlay (`waveform-drag-overlay`) + canvas seek-range highlight** showing the target timestamp/time range and signed delta (`+`/`-` seconds) in real time while dragging.
+94:    - **60fps Virtualized Subtitle Table & Live CPL Badges:** Windowed table rendering keeps only the visible viewport rows (+ overscan buffer) mounted in the DOM, paired with deferred search filtering (`useDeferredValue`) and primitive playhead index subscriptions so 2,500+ line, two-hour recordings scroll and edit with zero lag. Focusing any cue reveals its **live per-line character count (CPL)**, while lines exceeding `42` chars or `2` lines surface an immediate overflow badge.
+95:    - **Quick Jump & Fast Range Selection:** Jump directly to any line number (`#1850`) or timestamp (`1:15:00`) from the table toolbar, jump to the top/bottom of the list in one click, navigate directly between flagged issues (`Alt+N` / `Alt+P` or next/previous problem buttons), or select all rows from row `#X` to the end (or from the start to `#X`) via the row action button, `Alt+Click` on a checkbox, or the selection bar.
+96:    - Keyboard: `Space` play/pause, `←/→` ±2s (`Shift` ±0.1s), `L` loop active subtitle, `[` / `]` set the subtitle start/end to the playhead, `Alt+N` / `Alt+P` next/previous problem, `N` add a line at the playhead, `F` fullscreen, `Ctrl+Z` / `Ctrl+Y` undo / redo (physical key codes work identically on Hebrew & English layouts).
+97:    - **Add, Delete & Bulk-Delete lines:** *Add line* above the table (or `N`) opens it at the playhead, the `+` under a row number right after that row. Select individual rows, Shift-click a range, expand selection to the end, or use the **Select All checkbox** in the table header to bulk re-translate or bulk delete (`DELETE /api/jobs/{id}/segments`) selected subtitle rows with automatic renumbering.
+98:    - **Sidebar Search, Status Filters, Bulk Export & Cleanup:** Filter projects in real time by name or target language and status (`All`, `Completed`, `Running`, `Failed`), select multiple finished projects to **Save next to video** (`POST /api/jobs/bulk-save-next-to-video`) or download as a **Single ZIP** (`POST /api/jobs/bulk-export-zip`), or delete projects/clear all (`POST /api/jobs/bulk-delete`, `DELETE /api/jobs`).
+99:    - **Filter by Tag, Categorized Problems & Active Filter Chips:** Dedicated tag filter dropdown (`ON_SCREEN` 📺, `COMMS` 📻, `FOREIGN` 🌐, or any tagged cue) and categorized problem filter (`All problems`, `Untranslated / failed`, `Leftover English in translation`, `Fast reading speed / CPS` — also clickable directly from the bottom warning badge), paired with an **Active Filters bar** showing removable chips and a 1-click **Reset filters** action.
    - Inline editor with debounced auto-save, ±100ms nudges, and bulk Search & Replace (with Regex toggle).
    - **Undo / Redo & History panel (Photoshop-style):** every change — typing in a line, timing, Replace All, adding/deleting/moving lines, *Re-check timing*, re-translations — is a step. `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`, any keyboard layout) undo and redo; the **History** panel lists all steps with their time, highlights the current one and jumps to any of them. Steps after the current one stay (dimmed) until you make a new edit. Typing in one line counts as one step, and the history is saved with the project, so it survives a restart (the newest 100 steps are kept).
    - Export to `.srt` or `.vtt`, named so players and platforms pick them up (e.g. `Video.he.srt`).
@@ -150,7 +150,7 @@ Tools available inside the interactive Studio Editor and Whisper refinement pipe
 - **Re-check timing (finished jobs)**: the *Re-check timing* button above the table re-extracts the audio, runs voice-activity detection over the whole video and moves every subtitle that starts in a silence shortly before speech to just before that speech (text and on-screen cues are never touched; there is an *Undo* right after). Results are cached in `storage/regions`. The API is `POST /api/jobs/{id}/retime`.
 - **Drag to reorder**: drag a row by the handle in the `#` column to another row. The text moves, the time slots stay, and only the rows between the two positions are re-checked against the audio of that section (a subtitle sitting in silence is moved to the speech that follows it). Disabled while a search or the problems filter is active, and while the job runs. The API is `POST /api/jobs/{id}/segments/move`.
 - **Click a row to play**: clicking a subtitle row jumps the video to 1.5 seconds before that subtitle and starts playing, so you hear the lead-in (never earlier than the start of the video).
-- **Gender and who is being spoken to:** Automatic acoustic diarization (`diarization.py`) and the listener resolver (`pipeline/addressee.py`) track both who is speaking (1st-person) and who is being addressed (2nd-person singular/plural via vocatives, honorifics, conversation state and turn-taking) across every batch. Each row shows its *Speaking to* tag (read-only). To correct it, tick the checkbox next to a few rows (Shift-click for a range) and use *Speaking to a woman / man / group*, or *Re-translate with a note...* to also set the speaker's gender and add free text (optionally remembered in the job's context notes). Only the selected rows are translated again, with the note as a top-priority instruction (`POST /api/jobs/{id}/translate` with `segment_ids`, `speaker_gender`, `addressee_gender`, `hint`); the chosen listener is saved on those rows as a manual tag.
+   - **Gender and who is being spoken to:** Automatic acoustic diarization (`diarization.py`) and the listener resolver (`pipeline/addressee.py`) track both who is speaking (1st-person) and who is being addressed (2nd-person singular/plural via vocatives, honorifics, conversation state and turn-taking) across every batch. Each row displays an interactive *Speaking to* pill: click it to set or clear *Woman / Man / Group* (`PATCH /api/jobs/{id}/segments/{segment_id}` with `addressee_gender`) or trigger an immediate single-row **Re-translate line** right from the popover. For multi-row updates, tick checkboxes (Shift-click for a range) and use *Speaking to a woman / man / group*, or *Re-translate with a note...* (`POST /api/jobs/{id}/translate` with `segment_ids`, `speaker_gender`, `addressee_gender`, `hint`).
 - **Characters & terms editor**: the *Characters & terms* button opens the glossary the translator was given (gender, name spelling, terms, tone). Fix it, save, and optionally re-translate everything. The API is `PUT /api/jobs/{id}/glossary`.
 - **Series glossary profiles**: give a series a name (a channel, a course, a podcast or a show; in the setup screen, or in the *Characters & terms* window) and its people, genders, name spellings and terms are saved under `storage/glossaries/`. Later episodes that use the same name start from that list (it is treated as authoritative), the glossary pass only adds characters and terms that are new, and the profile grows with every episode. The API is `GET /api/glossary-profiles`.
 - **Check quality**: a button above the table scans the translation without calling any model and lists untranslated Latin words, names/terms that differ from the glossary, "את/אתה" pronoun and verb mismatches, and missing translations. Click an item to jump to the row, or select all the flagged rows and re-translate them. The API is `GET /api/jobs/{id}/qa`.
@@ -287,7 +287,7 @@ Interactive docs are at `http://localhost:8000/docs` while the server runs.
 | Editing | `POST /api/jobs/{id}/segments` (add a line), `DELETE /api/jobs/{id}/segments/{segment_id}` (delete a line), `DELETE /api/jobs/{id}/segments` (bulk delete lines), `PATCH /api/jobs/{id}/segments/{segment_id}`, `PATCH /api/jobs/{id}/segments` (bulk), `POST /api/jobs/{id}/segments/move`, `POST /api/jobs/{id}/retime` |
 | History | `GET /api/jobs/{id}/history`, `POST /api/jobs/{id}/history/undo`, `POST /api/jobs/{id}/history/redo`, `POST /api/jobs/{id}/history/{entry_id}/restore` |
 | Translation & Speakers | `PUT /api/jobs/{id}/glossary`, `POST /api/jobs/{id}/diarize`, `POST /api/jobs/{id}/match-speakers`, `PUT /api/jobs/{id}/speakers`, `POST /api/jobs/{id}/speakers/merge`, `POST /api/jobs/{id}/detect-speakers`, `GET /api/jobs/{id}/qa`, `GET /api/glossary-profiles` |
-| Export | `GET /api/jobs/{id}/export/srt`, `GET /api/jobs/{id}/export/vtt`, `GET /api/jobs/{id}/export/log`, `POST /api/jobs/{id}/export/save-next-to-video`, `GET /api/jobs/{id}/export/project` (`.subbuild`), `GET /api/jobs/{id}/export/creator-pack` (Markdown) |
+| Export | `GET /api/jobs/{id}/export/srt`, `GET /api/jobs/{id}/export/vtt`, `GET /api/jobs/{id}/export/log`, `POST /api/jobs/{id}/export/save-next-to-video`, `POST /api/jobs/bulk-save-next-to-video`, `POST /api/jobs/bulk-export-zip`, `GET /api/jobs/{id}/export/project` (`.subbuild`), `GET /api/jobs/{id}/export/creator-pack` (Markdown) |
 | Projects | `POST /api/projects/import` (open a `.subbuild` file, optional `video_path`) |
 | Creator pack | `GET/POST /api/jobs/{id}/creator-pack` |
 | Translation memory | `GET /api/translation-memory`, `PUT /api/translation-memory/settings`, `DELETE /api/translation-memory` (`?target_language=`), `POST /api/jobs/{id}/translation-memory` (save a whole project) |
@@ -499,41 +499,41 @@ SubBuild Studio uses a **Multi-Layer Hybrid Test Pyramid** combining fast in-pro
 
 ```mermaid
 flowchart TD
-    E2E["Black-Box UI E2E — Java 21 + Selenium 4 POM (18 tests)"]
-    BAPI["Black-Box API & Security — Java 21 + RestAssured (35 tests)"]
-    FE["Frontend UI & Store — Vitest + RTL (122 tests) + oxlint + tsc"]
-    PIPE["Backend API, Pipeline & Security — Pytest (462 tests)"]
-    UNIT["Pure Unit & Domain Rules — Pytest (358 tests)"]
+    E2E["Black-Box UI E2E — Java 21 + Selenium 4 POM (+sidebarFilterActiveChipsAndPlayerControls)"]
+    BAPI["Black-Box API & Security — Java 21 + RestAssured (+bulkExportZipAndBundleSecurityContract)"]
+    FE["Frontend UI & Store — Vitest + RTL (134 tests / 26 specs) + oxlint + tsc"]
+    PIPE["Backend API, Pipeline & Security — Pytest (528 tests: 207 API + 236 Pipeline + 85 Security)"]
+    UNIT["Pure Unit & Domain Rules — Pytest (389 tests)"]
     E2E --> BAPI --> FE --> PIPE --> UNIT
 ```
 
-### 1. Backend Pytest Suite (`backend/tests/`, 904 tests)
+### 1. Backend Pytest Suite (`backend/tests/`, 917 tests)
 Tests are organized into explicit architectural layers with shared builders/fakes (`tests/fixtures/`) and registered markers in `backend/pytest.ini`:
 
 ```powershell
 cd backend
 
-# Run the full suite (904 tests)
+# Run the full suite (917 tests)
 .\.venv\Scripts\python.exe -m pytest -q
 
 # Run by architectural layer or execution tag
-.\.venv\Scripts\python.exe -m pytest -m unit -q        # 358 pure unit tests (no DB / no FFmpeg)
-.\.venv\Scripts\python.exe -m pytest -m api -q         # 161 FastAPI + SQLite integration tests
-.\.venv\Scripts\python.exe -m pytest -m pipeline -q    # 235 pipeline, AI provider fake & FFmpeg tests
-.\.venv\Scripts\python.exe -m pytest -m security -q    # 66 auth, CSRF, headers, FFmpeg SSRF & upload tests
-.\.venv\Scripts\python.exe -m pytest -m smoke -q       # 54 critical-path smoke tests
+.\.venv\Scripts\python.exe -m pytest -m unit -q        # 389 pure unit tests (no DB / no FFmpeg)
+.\.venv\Scripts\python.exe -m pytest -m api -q         # 207 FastAPI + SQLite integration tests
+.\.venv\Scripts\python.exe -m pytest -m pipeline -q    # 236 pipeline, AI provider fake & FFmpeg tests
+.\.venv\Scripts\python.exe -m pytest -m security -q    # 85 auth, CSRF, headers, FFmpeg SSRF, upload & audit tests
+.\.venv\Scripts\python.exe -m pytest -m smoke -q       # 56 critical-path smoke tests
 ```
 
 - **`tests/unit/`**: RTL BiDi wrapping, SRT/VTT timecode & formatting, segmentation/orphan-word healing, Smart Audio Map window analysis & selective conditioning (`test_smart_audio_and_cost_optimizations.py`), Demucs vocal isolation & WhisperX phoneme alignment/interjection filtering (`test_vocal_isolation_and_whisperx.py`), pipeline quality & long-film diarization cluster re-split (`test_pipeline_quality_upgrade.py`, `test_job_320de88c99_regressions.py`, `test_job_5b4c9f644a_polish.py`), voice-pitch gender (`test_voice_gender.py`), smart end-credits detection, speaker turn splitting & SDH cleanup, missing speech supplementation, QA rules, Git/Release auto-updater (`test_updater.py`), DB migration, and desktop launcher/shortcut logic.
-- **`tests/api/`**: System info & auto-updater endpoints (`update/check`, `update/apply` + active-job `409` guard), multi-provider key vault & live discovery (`test_multi_provider_ai.py`), job persistence & slim listings, live WebSocket segment streaming, segment CRUD, undo/redo edit history, upload SHA-256 deduplication & Range parsing, row-scoped retranslation, glossary profiles, speaker detection, retime/reorder, settings/pricing, save-next-to-video, and storage cleanup.
+- **`tests/api/`**: System info & auto-updater endpoints (`update/check`, `update/apply` + active-job `409` guard), multi-provider key vault & live discovery (`test_multi_provider_ai.py`), job persistence & slim listings, live WebSocket segment streaming, segment CRUD & `addressee_gender` updates, undo/redo edit history, upload SHA-256 deduplication & Range parsing, row-scoped retranslation, glossary profiles, speaker detection, retime/reorder, settings/pricing, save-next-to-video, bulk save-next-to-video & bulk ZIP export (`test_bulk_export.py`), and storage cleanup.
 - **`tests/pipeline/`**: Gender in translation on a real two-speaker video (`tests/fixtures/media/conversation_2_genders.mp4` + its script in `conversation_2_genders.json`: voice pitch, diarization, who is spoken to, and the 2nd-person re-check; the diarization test runs when the speaker model is cached in `backend/storage/models`), end-to-end pipeline on generated FFmpeg clips, Whisper threading/OOM fallback/cancellation, Gemini/LLM batching/retries/Flex tier cooldown & single-attempt re-probe (`test_flex.py`), FinOps dHash pre-filtering & Ollama local pre-tagging, OCR & tactical comms boost, foreign speech, sync alignment/burned-in detection, gap recovery, word snapping, video embedding, and per-job logging.
-- **`tests/security/`**: Per-launch session token (`X-SubBuild-Token` & HttpOnly cookie) and UNC path refusal, CSRF Origin/Fetch-Metadata & Host validation, anti-framing/CSP security headers, FFmpeg `-protocol_whitelist file` & AST audit, and `Content-Length` upload limits.
+- **`tests/security/`**: Per-launch session token (`X-SubBuild-Token` & HttpOnly cookie) and UNC path refusal, CSRF Origin/Fetch-Metadata & Host validation, anti-framing/CSP security headers, FFmpeg `-protocol_whitelist file` & AST audit, `Content-Length` upload limits, problem-report & log redaction, and security audit regressions (`test_security_audit_fixes.py`).
 
-### 2. Frontend Checks & Tests (`frontend/`, 122 tests across 24 test files)
+### 2. Frontend Checks & Tests (`frontend/`, 134 tests across 26 test files)
 ```powershell
 cd frontend
 npm run lint    # oxlint
-npm test        # Vitest + React Testing Library (122 tests)
+npm test        # Vitest + React Testing Library (134 tests)
 npm run build   # tsc -b + vitest run + vite build
 ```
 
@@ -562,8 +562,8 @@ mvn test -Pregression "-Dsubbuild.headless=true"
 - **Branch flow (`feature/*` → `main`):** Work is developed on feature/fix branches and merged into **`main`** via Pull Request after passing automated verification (GitHub Actions + Jenkins: pytest, frontend checks, Java RestAssured/Selenium).
 - **Self-Hosted Jenkins CI (Raspberry Pi 4 8GB, Linux `aarch64`):** Configured via [`Jenkinsfile`](Jenkinsfile) and triggered automatically on pushes and PRs to `main` via **GitHub Webhook** (plus manual parameterized runs with `JAVA_PROFILE=regression|smoke`, `RUN_BACKEND_PYTEST`, and `RUN_FRONTEND_CHECKS`).
   1. **Preflight Check:** Verifies `python3`, `node`, `npm`, `java`, `mvn`, `ffmpeg`, and `chromium`/`chromedriver`.
-  2. **Backend Pytest (`904` tests):** Provisions `backend/.venv` (filtering out `nvidia-*` CUDA packages, cached by `requirements.txt` SHA-256) and emits JUnit XML.
-  3. **Frontend Checks & Build (`85` Vitest + Vite `dist`):** Runs `npm ci`, `oxlint`, `tsc -b`, `vitest run`, and `vite build` so `backend/app/main.py` serves `frontend/dist` for Selenium tests.
-  4. **Java Black-Box QA (`53` regression / `9` smoke):** Executes `mvn -B clean test -P"${JAVA_PROFILE}" -Dsubbuild.headless=true -Dsubbuild.timeoutSeconds=30`, then publishes unified JUnit results and archives `ExtentReports` HTML + failure screenshots.
+  2. **Backend Pytest (`917` tests):** Provisions `backend/.venv` (filtering out `nvidia-*` CUDA packages, cached by `requirements.txt` SHA-256) and emits JUnit XML.
+  3. **Frontend Checks & Build (`134` Vitest + Vite `dist`):** Runs `npm ci`, `oxlint`, `tsc -b`, `vitest run`, and `vite build` so `backend/app/main.py` serves `frontend/dist` for Selenium tests.
+  4. **Java Black-Box QA (`53` baseline + 2 new regression specs / `9` smoke):** Executes `mvn -B clean test -P"${JAVA_PROFILE}" -Dsubbuild.headless=true -Dsubbuild.timeoutSeconds=30`, then publishes unified JUnit results and archives `ExtentReports` HTML + failure screenshots.
 - **Cross-Platform Driver & Headless Resolution (`TestConfig` + `DriverFactory`):** Auto-enables `--headless=new` in `CI`/`JENKINS_URL`/`GITHUB_ACTIONS` or display-less Linux environments; preserves Selenium Manager on Windows and GitHub Actions (`ubuntu-latest` `x86_64`), and automatically falls back to OS-packaged `/usr/bin/chromium` + `/usr/bin/chromedriver` on Linux ARM64 (`aarch64`).
 - **GitHub Actions ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)):** Runs backend `pytest` + `pip-audit` and frontend `npm audit` + `oxlint` + `vitest` + `vite build` on `ubuntu-latest` (`main`, PRs, and weekly schedule).

@@ -222,6 +222,37 @@ class RegressionUiTest extends BaseTest {
         }
     }
 
+    @Test
+    @DisplayName("Sidebar search/status filters, active filter chips, and player speed/loop controls work end-to-end")
+    void sidebarFilterActiveChipsAndPlayerControls() {
+        String jobId = api.seedCompletedEmbeddedJob(sampleVideoPath.toString());
+        IngestPage ingest = openStudio();
+        ingest.sidebar().waitForJobCard(jobId);
+
+        ingest.sidebar().filterProjects("nonexistent-project-filter-xyz");
+        assertFalse(ingest.sidebar().hasJobCard(jobId));
+        ingest.sidebar().clearProjectFilter();
+        assertTrue(ingest.sidebar().hasJobCard(jobId));
+
+        ingest.sidebar().filterByStatus("COMPLETED");
+        assertTrue(ingest.sidebar().hasJobCard(jobId));
+        ingest.sidebar().filterByStatus("ALL");
+        ingest.sidebar().selectJobById(jobId);
+
+        StudioEditorPage studio = new StudioEditorPage(driver)
+                .waitForWorkspaceLoaded()
+                .waitForCompletedStatus();
+
+        String speedAfterClick = studio.cyclePlaybackSpeed();
+        assertTrue(speedAfterClick.contains("1.25"), "Expected speed cycle from 1x to 1.25x, got: " + speedAfterClick);
+        assertEquals("true", studio.toggleLoopActiveSubtitle(), "Expected loop toggle button to become pressed");
+
+        studio.searchInTable("nonexistent-subtitle-filter-xyz");
+        assertTrue(studio.isActiveFiltersBarVisible(), "Active filters bar should show while search filter is set");
+        studio.resetActiveFilters();
+        assertFalse(studio.isActiveFiltersBarVisible(), "Active filters bar should clear after 1-click reset");
+    }
+
     private static HttpServer startMockOllamaServer(String tagsJson, String showJson) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/tags", exchange -> {
