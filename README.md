@@ -495,7 +495,7 @@ SubBuild Studio runs directly from the Git repository via `run.bat` (Windows) or
 
 ## 🧪 QA Architecture & Running Tests
 
-SubBuild Studio uses a **Multi-Layer Hybrid Test Pyramid** combining fast in-process Python/React tests with an external black-box Java automation framework. See **[docs/QA_TEST_PLAN.md](docs/QA_TEST_PLAN.md)** for the full architecture, risk matrix, and reporting guide.
+SubBuild Studio uses a **Multi-Layer Hybrid Test Pyramid** combining fast in-process Python/React tests with an external black-box Java automation framework. See **[docs/QA_TEST_PLAN.md](docs/QA_TEST_PLAN.md)** for the full architecture, risk matrix, and reporting guide, and **[docs/QA_TEST_SPECIFICATION_HE.md](docs/QA_TEST_SPECIFICATION_HE.md)** for the Hebrew per-topic STP/STD coverage specification.
 
 ```mermaid
 flowchart TD
