@@ -360,7 +360,6 @@ export const he: Messages = {
     vocalIsolationBadge: 'בידוד קול',
     smartAudioBadge: 'מיפוי סאונד חכם',
     detectedLanguage: 'השפה שזוהתה ע"י Whisper',
-    eta: 'נותרו {time}',
     cancel: 'ביטול',
     rerunStageBtn: 'הפעל שלב…',
     rerunStageRangeBtn: 'הפעל שלב על המקטע…',

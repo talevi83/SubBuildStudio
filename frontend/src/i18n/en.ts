@@ -358,7 +358,6 @@ export const en = {
     vocalIsolationBadge: 'Vocals Isolated',
     smartAudioBadge: 'Smart Audio Map',
     detectedLanguage: 'Language detected by Whisper',
-    eta: 'ETA {time}',
     cancel: 'Cancel',
     rerunStageBtn: 'Run stage…',
     rerunStageRangeBtn: 'Run stage on range…',
