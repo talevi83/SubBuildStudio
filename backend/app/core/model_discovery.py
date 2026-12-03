@@ -165,7 +165,7 @@ async def _fetch_openai_models(api_key: str, base_url: Optional[str]) -> List[Tu
     async with httpx.AsyncClient(timeout=_FETCH_TIMEOUT_SECONDS) as client:
         resp = await client.get(url, headers=headers)
         if resp.status_code >= 400:
-            raise RuntimeError(f"OpenAI HTTP {resp.status_code}: {resp.text[:200]}")
+            raise RuntimeError(f"OpenAI HTTP {resp.status_code}")
         data = resp.json()
     raw = data.get("data") if isinstance(data, dict) else None
     candidates: List[str] = []
@@ -200,7 +200,7 @@ async def _fetch_anthropic_models(api_key: str, base_url: Optional[str]) -> List
     async with httpx.AsyncClient(timeout=_FETCH_TIMEOUT_SECONDS) as client:
         resp = await client.get(url, headers=headers, params={"limit": 100})
         if resp.status_code >= 400:
-            raise RuntimeError(f"Anthropic HTTP {resp.status_code}: {resp.text[:200]}")
+            raise RuntimeError(f"Anthropic HTTP {resp.status_code}")
         data = resp.json()
     raw = data.get("data") if isinstance(data, dict) else None
     out: List[Tuple[str, Dict[str, Any]]] = []
@@ -242,7 +242,7 @@ async def _fetch_ollama_models(
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.get(url, headers=headers)
         if resp.status_code >= 400:
-            raise RuntimeError(f"Ollama HTTP {resp.status_code}: {resp.text[:200]}")
+            raise RuntimeError(f"Ollama HTTP {resp.status_code}")
         data = resp.json()
         raw = data.get("models") if isinstance(data, dict) else None
         for item in raw or []:

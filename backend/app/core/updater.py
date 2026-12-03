@@ -645,7 +645,7 @@ def verify_github_release_tag_commit(
         )
         obj = (ref_data.get("object") or {}) if isinstance(ref_data, dict) else {}
         if obj.get("type") != "tag" or not obj.get("sha"):
-            return False, "Tag is not a signed annotated tag"
+            return False, "Tag is not a signed annotated tag", None
         tag_data = _github_get_json(
             GITHUB_TAG_OBJ_API.format(sha=urllib.parse.quote(str(obj["sha"]), safe="")),
             timeout=timeout,
@@ -715,8 +715,8 @@ def _release_branch(root: Path) -> Optional[str]:
 
 
 def _is_protected_rel_path(rel_posix: str) -> bool:
-    clean = rel_posix.strip("/")
-    return any(clean == p or clean.startswith(f"{p}/") for p in _PROTECTED_ZIP_PATHS)
+    clean = rel_posix.strip("/").lower()
+    return any(clean == p.lower() or clean.startswith(f"{p.lower()}/") for p in _PROTECTED_ZIP_PATHS)
 
 
 def _download_and_extract_release_zip(

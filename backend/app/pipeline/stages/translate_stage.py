@@ -743,13 +743,20 @@ class TranslateStage(PipelineStage):
         ctx.translated_segments = ctx.refined_segments
 
         failed = sum(1 for s in ctx.refined_segments if s.get("translation_failed"))
+        batch_failed = sum(1 for s in to_translate if getattr(s, "translation_failed", False))
         if failed:
             ctx.translation_warning = (
                 f"{failed} segment(s) could not be translated. Use 'Retranslate failed' to retry them."
             )
 
         if on_progress:
-            await on_progress(100.0, None, None, f"Translation finished ({len(to_translate) - failed} ok, {failed} failed)", None)
+            await on_progress(
+                100.0,
+                None,
+                None,
+                f"Translation finished ({max(0, len(to_translate) - batch_failed)} ok, {batch_failed} failed)",
+                None,
+            )
 
 
 def _with_translation_memory(ctx: Any, segments: List[TranslatableSegment]) -> Optional[Dict[str, Any]]:

@@ -29,6 +29,6 @@ def safe_basename(raw: Optional[str], fallback: str = "file", max_len: int = 200
     """A client-supplied name reduced to one safe file name: no folders, no reserved characters,
     no leading/trailing dots or spaces, no Windows device names."""
     name = (raw or "").replace("\\", "/").split("/")[-1]
-    name = UNSAFE_FILENAME_CHARS.sub("_", name).strip(" .")
-    name = defuse_reserved(name[:max_len])
+    name = UNSAFE_FILENAME_CHARS.sub("_", name)[:max_len].strip(" .")
+    name = defuse_reserved(name)
     return name or fallback

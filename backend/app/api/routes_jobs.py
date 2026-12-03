@@ -2,6 +2,7 @@ import asyncio
 import functools
 import json
 import logging
+import math
 import re
 import uuid
 from pathlib import Path
@@ -12,7 +13,7 @@ from sqlmodel import Session, select
 
 from app.core import edit_history as history
 from app.core.config import settings
-from app.core.database import get_session
+from app.core.database import engine, get_session
 from app.core.glossary_profiles import clean_name, save_profile
 from app.core.housekeeping import delete_upload_if_unused, is_in_uploads
 from app.core.user_settings import load_settings
@@ -103,7 +104,19 @@ def _parse_words_raw(raw: Optional[str]) -> Optional[List[dict]]:
         parsed = json.loads(raw)
         if not isinstance(parsed, list):
             return None
-        return [item for item in parsed if isinstance(item, dict) and "w" in item and "s" in item and "e" in item]
+        valid: List[dict] = []
+        for item in parsed:
+            if not isinstance(item, dict) or "w" not in item or "s" not in item or "e" not in item:
+                continue
+            try:
+                s = float(item["s"])
+                e = float(item["e"])
+            except (ValueError, TypeError):
+                continue
+            if not (math.isfinite(s) and math.isfinite(e)):
+                continue
+            valid.append(item)
+        return valid
     except (ValueError, TypeError):
         return None
 
@@ -228,8 +241,14 @@ def _job_to_response(
     video_available: Optional[bool] = None
     if include_segments:
         try:
-            video_available = bool(job.video_path) and Path(job.video_path).is_file()
-        except OSError:
+            from app.api.routes_media import reject_network_path
+
+            if job.video_path:
+                reject_network_path(job.video_path)
+                video_available = Path(job.video_path).is_file()
+            else:
+                video_available = False
+        except (OSError, HTTPException):
             video_available = False
     return JobResponse(
         id=job.id,
@@ -607,12 +626,11 @@ async def retranslate_job(job_id: str, req: RetranslateRequest, session: Session
     thinking = _valid_thinking(req.thinking)  # reject a bad value before touching the job
     row_hint = build_row_hint(req)
 
-    def prepare() -> Tuple[Job, Optional[List[int]], bool]:
-        # Runs in a worker thread: job_lock is a threading.Lock that a long /retime may hold, and
-        # waiting for it on the event loop would freeze every other request and WebSocket.
-        # The checks run under the same lock, so two concurrent requests can't both start a run.
-        with history.job_lock(job_id):
-            job = _get_job_or_404(session, job_id)
+    def prepare() -> Tuple[Optional[List[int]], bool]:
+        # Runs in a worker thread with its own Session: job_lock is a threading.Lock that a long /retime may hold,
+        # and waiting for it on the event loop would freeze every other request and WebSocket.
+        with history.job_lock(job_id), Session(engine) as s:
+            job = _get_job_or_404(s, job_id)
             if PipelineOrchestrator.is_running(job_id) or job.status in ACTIVE_STATUSES:
                 raise HTTPException(status_code=409, detail="This job is still running")
             if not job.segments:
@@ -623,9 +641,11 @@ async def retranslate_job(job_id: str, req: RetranslateRequest, session: Session
             only_indices: Optional[List[int]] = None
             if req.segment_ids:
                 wanted = set(req.segment_ids)
-                only_indices = sorted(s.index for s in job.segments if s.id in wanted)
+                only_indices = sorted(s_row.index for s_row in job.segments if s_row.id in wanted)
                 if not only_indices:
                     raise HTTPException(status_code=404, detail="None of the selected subtitles were found")
+            if req.context_notes is not None:
+                job.context_notes = req.context_notes
             if row_hint and req.remember_hint and only_indices:
                 note = f"[#{only_indices[0]}-#{only_indices[-1]}] {row_hint}"
                 job.context_notes = f"{job.context_notes.strip()}\n{note}" if job.context_notes else note
@@ -636,9 +656,7 @@ async def retranslate_job(job_id: str, req: RetranslateRequest, session: Session
             # A row-scoped run keeps the project's model unless the user picked another one
             default_model = job.gemini_model if only_indices and job.gemini_model else load_settings().translation.model
             job.gemini_model = req.gemini_model or default_model
-            if req.context_notes is not None:
-                job.context_notes = req.context_notes
-            history.begin(session, job)  # the run records its result as one step when it ends
+            history.begin(s, job)  # the run records its result as one step when it ends
             manual_listener = _manual_addressee_json(req.addressee_gender) if only_indices else None
             if manual_listener:
                 # Remember who these rows are spoken to: the tag is shown on the rows, survives later
@@ -647,7 +665,7 @@ async def retranslate_job(job_id: str, req: RetranslateRequest, session: Session
                 for seg in job.segments:
                     if seg.id in selected:
                         seg.addressee_json = manual_listener
-                        session.add(seg)
+                        s.add(seg)
             job.enable_translation = True
             job.status = JobStatus.TRANSLATING
             job.current_stage = "TRANSLATING"
@@ -655,12 +673,11 @@ async def retranslate_job(job_id: str, req: RetranslateRequest, session: Session
             job.error_message = None
             job.warning_message = None
             job.updated_at = _now()
-            session.add(job)
-            session.commit()
-            session.refresh(job)
-            return job, only_indices, target_changed
+            s.add(job)
+            s.commit()
+            return only_indices, target_changed
 
-    job, only_indices, target_changed = await asyncio.to_thread(prepare)
+    only_indices, target_changed = await asyncio.to_thread(prepare)
 
     orchestrator = PipelineOrchestrator(
         job_id=job_id,
@@ -673,7 +690,8 @@ async def retranslate_job(job_id: str, req: RetranslateRequest, session: Session
         thinking=thinking,
     )
     spawn_background(orchestrator.run())
-    return _job_to_response(job)
+    session.expire_all()
+    return _job_to_response(_get_job_or_404(session, job_id))
 
 
 @router.post("/{job_id}/translation-memory")
@@ -739,9 +757,9 @@ async def rerun_stage_endpoint(job_id: str, req: RerunStageRequest, session: Ses
     if req.gemini_model:
         _validate_gemini_model(req.gemini_model)
 
-    def prepare() -> Job:
-        with history.job_lock(job_id):
-            job = _get_job_or_404(session, job_id)
+    def prepare() -> None:
+        with history.job_lock(job_id), Session(engine) as s:
+            job = _get_job_or_404(s, job_id)
             if PipelineOrchestrator.is_running(job_id) or job.status in ACTIVE_STATUSES:
                 raise HTTPException(status_code=409, detail="This job is still running")
 
@@ -762,7 +780,7 @@ async def rerun_stage_endpoint(job_id: str, req: RerunStageRequest, session: Ses
                 req.start_time = round(lo, 3)
                 req.end_time = round(hi, 3)
 
-            history.begin(session, job)
+            history.begin(s, job)
             initial_status = _RERUN_INITIAL_STATUS[req.stage]
             job.status = initial_status
             job.current_stage = initial_status.value
@@ -770,12 +788,10 @@ async def rerun_stage_endpoint(job_id: str, req: RerunStageRequest, session: Ses
             job.error_message = None
             job.warning_message = None
             job.updated_at = _now()
-            session.add(job)
-            session.commit()
-            session.refresh(job)
-            return job
+            s.add(job)
+            s.commit()
 
-    job = await asyncio.to_thread(prepare)
+    await asyncio.to_thread(prepare)
     orchestrator = PipelineOrchestrator(
         job_id=job_id,
         mode="rerun_stage",
@@ -785,7 +801,8 @@ async def rerun_stage_endpoint(job_id: str, req: RerunStageRequest, session: Ses
         rerun_req=req,
     )
     spawn_background(orchestrator.run())
-    return _job_to_response(job)
+    session.expire_all()
+    return _job_to_response(_get_job_or_404(session, job_id))
 
 
 _THINKING_LEVELS = {"default", "off", "minimal", "low", "medium", "high"}
@@ -929,28 +946,31 @@ async def diarize_job(
         except Exception as exc:
             logger.info(f"Auto-matching after diarization skipped for {job_id}: {exc}")
 
-    with history.job_lock(job_id):
-        session.expire_all()
-        job = _get_job_or_404(session, job_id)
-        _require_not_running(job, "detect speakers from audio")
-        rows = _ordered_rows(session, job_id)
-        recording = _history_begin(session, job)
-        by_id = {s["id"]: s["speaker"] for s in match_segs if s.get("id") is not None}
-        by_idx = {s["index"]: s["speaker"] for s in match_segs}
-        for r in rows:
-            r.speaker = by_id[r.id] if r.id in by_id else by_idx.get(r.index)
-            session.add(r)
-        speakers = diarization.prune_unused_speakers(speakers, rows)
-        job.speakers_json = json.dumps(speakers, ensure_ascii=False)
-        if glossary is not None:
-            job.glossary_json = json.dumps(glossary, ensure_ascii=False)
-        job.enable_diarization = True
-        job.updated_at = _now()
-        session.add(job)
-        session.commit()
-        _history_record(session, job, recording, "diarize", {"count": len(speakers)})
-        session.refresh(job)
-        return _job_to_response(job)
+    def _persist_diarization() -> None:
+        nonlocal speakers
+        with history.job_lock(job_id), Session(engine) as s:
+            job_row = _get_job_or_404(s, job_id)
+            _require_not_running(job_row, "detect speakers from audio")
+            seg_rows = _ordered_rows(s, job_id)
+            recording = _history_begin(s, job_row)
+            by_id = {m["id"]: m["speaker"] for m in match_segs if m.get("id") is not None}
+            by_idx = {m["index"]: m["speaker"] for m in match_segs}
+            for r in seg_rows:
+                r.speaker = by_id[r.id] if r.id in by_id else by_idx.get(r.index)
+                s.add(r)
+            speakers = diarization.prune_unused_speakers(speakers, seg_rows)
+            job_row.speakers_json = json.dumps(speakers, ensure_ascii=False)
+            if glossary is not None:
+                job_row.glossary_json = json.dumps(glossary, ensure_ascii=False)
+            job_row.enable_diarization = True
+            job_row.updated_at = _now()
+            s.add(job_row)
+            s.commit()
+            _history_record(s, job_row, recording, "diarize", {"count": len(speakers)})
+
+    await asyncio.to_thread(_persist_diarization)
+    session.expire_all()
+    return _job_to_response(_get_job_or_404(session, job_id))
 
 
 @router.post("/{job_id}/match-speakers", response_model=JobResponse)
@@ -993,30 +1013,33 @@ async def match_speakers_endpoint(
         auto_merge=bool(req.auto_merge) if req else True,
     )
 
-    with history.job_lock(job_id):
-        session.expire_all()
-        job = _get_job_or_404(session, job_id)
-        _require_not_running(job, "match speakers to characters")
-        rows = _ordered_rows(session, job_id)
-        by_id = {s["id"]: s["speaker"] for s in match_segs if s.get("id") is not None}
-        changed_rows = any(r.id in by_id and r.speaker != by_id[r.id] for r in rows)
-        recording = _history_begin(session, job) if changed_rows else None
-        if changed_rows:
-            for r in rows:
-                if r.id in by_id and r.speaker != by_id[r.id]:
-                    r.speaker = by_id[r.id]
-                    session.add(r)
-        speakers = diarization.prune_unused_speakers(speakers, rows)
-        job.speakers_json = json.dumps(speakers, ensure_ascii=False)
-        if glossary is not None:
-            job.glossary_json = json.dumps(glossary, ensure_ascii=False)
-        job.updated_at = _now()
-        session.add(job)
-        session.commit()
-        if recording is not None:
-            _history_record(session, job, recording, "diarize", {"count": len(speakers)})
-        session.refresh(job)
-        return _job_to_response(job)
+    def _persist_match() -> None:
+        nonlocal speakers
+        with history.job_lock(job_id), Session(engine) as s:
+            job_row = _get_job_or_404(s, job_id)
+            _require_not_running(job_row, "match speakers to characters")
+            seg_rows = _ordered_rows(s, job_id)
+            by_id = {m["id"]: m["speaker"] for m in match_segs if m.get("id") is not None}
+            changed_rows = any(r.id in by_id and r.speaker != by_id[r.id] for r in seg_rows)
+            recording = _history_begin(s, job_row) if changed_rows else None
+            if changed_rows:
+                for r in seg_rows:
+                    if r.id in by_id and r.speaker != by_id[r.id]:
+                        r.speaker = by_id[r.id]
+                        s.add(r)
+            speakers = diarization.prune_unused_speakers(speakers, seg_rows)
+            job_row.speakers_json = json.dumps(speakers, ensure_ascii=False)
+            if glossary is not None:
+                job_row.glossary_json = json.dumps(glossary, ensure_ascii=False)
+            job_row.updated_at = _now()
+            s.add(job_row)
+            s.commit()
+            if recording is not None:
+                _history_record(s, job_row, recording, "diarize", {"count": len(speakers)})
+
+    await asyncio.to_thread(_persist_match)
+    session.expire_all()
+    return _job_to_response(_get_job_or_404(session, job_id))
 
 
 @router.post("/{job_id}/speakers/merge", response_model=JobResponse)

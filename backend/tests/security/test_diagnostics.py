@@ -37,9 +37,9 @@ def test_key_value_pairs_urls_bearer_and_emails():
 
 
 def test_user_names_in_paths_and_exact_known_secrets():
-    raw = r"Opened C:\Users\Tal\Videos\clip.mp4 and /home/tal/x.mkv; session abcd1234efgh5678"
+    raw = r"Opened C:\Users\Alice\Videos\clip.mp4 and /home/alice/x.mkv; session abcd1234efgh5678"
     text = dx.redact(raw, extra_secrets=["abcd1234efgh5678"])
-    assert "Tal" not in text and "/home/tal" not in text
+    assert "Alice" not in text and "/home/alice" not in text
     assert r"C:\Users\<user>\Videos\clip.mp4" in text and "abcd1234efgh5678" not in text
     assert str(Path.home()) not in dx.redact(f"cache at {Path.home()}/x")
 

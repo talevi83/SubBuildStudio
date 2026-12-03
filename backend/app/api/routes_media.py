@@ -78,21 +78,24 @@ def _display_name(stored_name: str) -> str:
 # Hashes of uploaded files, keyed by path and checked against size + mtime, so a candidate is
 # read from disk once rather than on every drop of a file with the same name and size.
 _hash_cache: Dict[str, Tuple[int, int, str]] = {}
+_hash_cache_lock = threading.Lock()
 _HASH_CACHE_MAX = 512
 
 
 def _cache_hash(key: str, value: Tuple[int, int, str]) -> None:
-    _hash_cache.pop(key, None)
-    _hash_cache[key] = value
-    while len(_hash_cache) > _HASH_CACHE_MAX:  # oldest first (dicts keep insertion order)
-        _hash_cache.pop(next(iter(_hash_cache)))
+    with _hash_cache_lock:
+        _hash_cache.pop(key, None)
+        _hash_cache[key] = value
+        while len(_hash_cache) > _HASH_CACHE_MAX:  # oldest first (dicts keep insertion order)
+            _hash_cache.pop(next(iter(_hash_cache)))
 
 
 def _file_sha256(path: Path) -> str:
     """Lowercase hex SHA-256 of a file on disk (cached while the file is unchanged)."""
     st = path.stat()
     key = str(path.resolve())
-    cached = _hash_cache.get(key)
+    with _hash_cache_lock:
+        cached = _hash_cache.get(key)
     if cached is not None and cached[0] == st.st_size and cached[1] == st.st_mtime_ns:
         return cached[2]
     digest = hashlib.sha256()
@@ -339,10 +342,13 @@ async def stream_video(
     if not job:
         raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
 
+    if not job.video_path:
+        raise HTTPException(status_code=404, detail="No video is linked to this project.")
+    reject_network_path(job.video_path)
     video_path = Path(job.video_path)
+    validate_media_path(video_path)
     if not video_path.is_file():
         raise HTTPException(status_code=404, detail=f"Video file missing on disk: {job.video_path}")
-    validate_media_path(video_path)
 
     file_size = os.path.getsize(video_path)
     media_type = _MEDIA_TYPES.get(video_path.suffix.lower(), "video/mp4")

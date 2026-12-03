@@ -76,9 +76,10 @@ def test_round_trip_keeps_subtitles_settings_and_history(client):
 
 
 def test_video_is_linked_when_found_or_left_for_later(client):
-    data = client.get(f"/api/jobs/{_project(video_path='C:/Nowhere/Talk.mp4')}/export/project").content
+    data = client.get(f"/api/jobs/{_project(video_path='C:/Nowhere/Talk.mp4', auto_save_srt=True)}/export/project").content
     job = _import(client, data).json()
-    assert job["video_available"] is False and job["video_path"].endswith("Talk.mp4")
+    assert job["video_available"] is False and job["video_path"] == ""
+    assert job["auto_save_srt"] is False
 
     other = _video("Other.mkv")
     linked = _import(client, data, video_path=other).json()

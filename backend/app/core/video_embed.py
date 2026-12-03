@@ -309,10 +309,11 @@ def ensure_burn_font(font_family: Optional[str]) -> Optional[Path]:
 
     from app.core.config import settings
     import httpx
+    import secrets
 
     fonts_dir = settings.storage_dir / "fonts"
     target = fonts_dir / local_name
-    tmp = fonts_dir / f".{local_name}.tmp"
+    tmp = fonts_dir / f".{local_name}.{secrets.token_hex(4)}.tmp"
     try:
         fonts_dir.mkdir(parents=True, exist_ok=True)
         with httpx.Client(timeout=8.0, follow_redirects=True) as client:

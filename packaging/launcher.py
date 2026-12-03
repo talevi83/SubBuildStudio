@@ -246,17 +246,24 @@ def on_main_thread(fn: Callable[[], None]) -> None:
     fn()
 
 
+def _clean_child_env() -> dict:
+    """Copy the environment without SUBBUILD_TOKEN so external apps cannot inherit API auth."""
+    return {k: v for k, v in os.environ.items() if k != "SUBBUILD_TOKEN"}
+
+
 def open_path(path: Path) -> None:
     if not path.exists():
         message(f"Not found yet:\n{path}", "info")
         return
+    env = _clean_child_env()
     if WINDOWS:
+        os.environ.pop("SUBBUILD_TOKEN", None)
         os.startfile(str(path))  # type: ignore[attr-defined]
     elif sys.platform == "darwin":
         # -t: files such as .env and server.log have no app of their own; open them in TextEdit
-        subprocess.Popen(["open", "-t", str(path)] if path.is_file() else ["open", str(path)])
+        subprocess.Popen(["open", "-t", str(path)] if path.is_file() else ["open", str(path)], env=env)
     else:
-        subprocess.Popen(["xdg-open", str(path)])
+        subprocess.Popen(["xdg-open", str(path)], env=env)
 
 
 _no_proxy = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -335,14 +342,15 @@ def confirm_stop(url: str, action: str) -> bool:
 
 
 def spawn_again(extra_args: list) -> None:
+    env = _clean_child_env()
     if APP_BUNDLE:  # macOS app: start the app again (Python on its own would not be "SubBuild Studio")
-        subprocess.Popen(["open", "-n", APP_BUNDLE, "--args"] + list(extra_args))
+        subprocess.Popen(["open", "-n", APP_BUNDLE, "--args"] + list(extra_args), env=env)
         return
     if APPIMAGE:  # the AppImage: its files go away with this process, so run the .AppImage again
-        subprocess.Popen([APPIMAGE] + list(extra_args), start_new_session=True)
+        subprocess.Popen([APPIMAGE] + list(extra_args), start_new_session=True, env=env)
         return
     args = [sys.executable, str(Path(__file__).resolve())]
-    subprocess.Popen(args + extra_args, cwd=str(program_dir()))
+    subprocess.Popen(args + extra_args, cwd=str(program_dir()), env=env)
 
 
 # ----------------------------------------------------------------------------- Linux AppImage

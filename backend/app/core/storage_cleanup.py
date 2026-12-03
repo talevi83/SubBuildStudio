@@ -130,13 +130,15 @@ def collect(session: Session, active_ids: Set[str], older_than_days: Optional[fl
                 out["exports"].add(p, _tree_size(p))
 
     # uploads: copies made by the app that no job points at any more
+    from app.core import housekeeping
+
     jobs = session.exec(select(Job)).all()
     referenced = {str(Path(j.video_path).resolve()) for j in jobs if j.video_path}
     fresh_cutoff = time.time() - UPLOAD_GRACE_SECONDS
     for p in _children(root / "uploads"):
         if p.is_file() and _APP_UPLOAD.match(p.name) and str(p.resolve()) not in referenced:
-            if _arrived_at(p) > fresh_cutoff:
-                continue  # just uploaded: the user is most likely setting up its job right now
+            if housekeeping.is_upload_reserved(p) or _arrived_at(p) > fresh_cutoff:
+                continue  # reserved or just uploaded: the user is most likely setting up its job right now
             out["uploads"].add(p, _tree_size(p))
 
     # jobs: finished jobs older than N days (with their uploaded copy, if no other job uses it)
@@ -217,6 +219,8 @@ def clean(session: Session, categories: Iterable[str], active_ids: Set[str],
         else:
             for item in report[cat].items:
                 try:
+                    if not item.path.exists():
+                        continue
                     _remove(item.path)
                     freed += item.size
                     removed += 1

@@ -202,12 +202,14 @@ def _kind(text: str) -> str:
 
 # --------------------------------------------------------------------------- formats
 
+MAX_TIMESTAMP_SECONDS = 48 * 3600.0
 _TIME = r"(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[,.](\d{1,3})"
 _CUE_TIME = re.compile(_TIME + r"\s*-->\s*" + _TIME + r"(.*)$")
 
 
 def _seconds(h: Optional[str], m: str, s: str, frac: str) -> float:
-    return int(h or 0) * 3600 + int(m) * 60 + int(s) + int(frac.ljust(3, "0")[:3]) / 1000
+    total = int(h or 0) * 3600 + int(m) * 60 + int(s) + int(frac.ljust(3, "0")[:3]) / 1000
+    return min(total, MAX_TIMESTAMP_SECONDS)
 
 
 def _parse_timed_blocks(content: str, vtt: bool) -> List[ParsedCue]:
@@ -277,7 +279,10 @@ def _ass_time(value: str) -> float:
     if not match:
         raise ValueError(value)
     h, m, s, cs = match.groups()
-    return int(h) * 3600 + int(m) * 60 + int(s) + int(cs.ljust(2, "0")) / (10 ** len(cs))
+    if int(h) > 48:
+        raise ValueError(value)
+    total = int(h) * 3600 + int(m) * 60 + int(s) + int(cs) / (10 ** len(cs))
+    return min(total, MAX_TIMESTAMP_SECONDS)
 
 
 def parse_subtitle_text(content: str, file_name: str = "") -> Tuple[List[ParsedCue], str]:

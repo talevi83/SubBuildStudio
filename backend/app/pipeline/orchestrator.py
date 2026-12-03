@@ -671,6 +671,24 @@ class PipelineOrchestrator:
             except OSError as e:  # pragma: no cover - file locked on Windows etc.
                 logger.warning(f"Could not delete {candidate}: {e}")
 
+    async def _acquire_sem_with_cancel(self, sem: asyncio.Semaphore) -> bool:
+        acquire = asyncio.ensure_future(sem.acquire())
+        cancelled = asyncio.ensure_future(self.cancel_event.wait())
+        acquired = False
+        try:
+            await asyncio.wait({acquire, cancelled}, return_when=asyncio.FIRST_COMPLETED)
+            if acquire.done() and not acquire.cancelled() and acquire.exception() is None:
+                acquired = True
+        finally:
+            for t in (acquire, cancelled):
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(acquire, cancelled, return_exceptions=True)
+            if not acquired and acquire.done() and not acquire.cancelled() and acquire.exception() is None:
+                # Acquired right as we were cancelled; return the permit immediately.
+                sem.release()
+        return acquired
+
     async def _acquire_gpu(self, overall_pct: float) -> None:
         sem = _get_gpu_semaphore()
         if sem.locked():
@@ -683,21 +701,18 @@ class PipelineOrchestrator:
                 "stage_progress_percent": None,
                 "message": "Waiting for another job to finish transcribing...",
             })
-        acquire = asyncio.ensure_future(sem.acquire())
-        cancelled = asyncio.ensure_future(self.cancel_event.wait())
-        await asyncio.wait({acquire, cancelled}, return_when=asyncio.FIRST_COMPLETED)
-        cancelled.cancel()
-        if acquire.done() and not acquire.cancelled():
+        if await self._acquire_sem_with_cancel(sem):
             self._gpu_held = True
-        else:
-            acquire.cancel()
+            self._gpu_sem = sem
         if self.cancel_flag.is_set():
             raise PipelineCancelled()
 
     def _release_gpu(self) -> None:
         if self._gpu_held:
             self._gpu_held = False
-            _get_gpu_semaphore().release()
+            sem = getattr(self, "_gpu_sem", None) or _get_gpu_semaphore()
+            self._gpu_sem = None
+            sem.release()
 
     async def _acquire_pipeline_slot(self) -> None:
         if self.mode not in ("full", "sync"):
@@ -713,24 +728,18 @@ class PipelineOrchestrator:
                 "stage_progress_percent": None,
                 "message": "Waiting in queue for earlier episode to finish...",
             })
-        acquire = asyncio.ensure_future(sem.acquire())
-        cancelled = asyncio.ensure_future(self.cancel_event.wait())
-        await asyncio.wait({acquire, cancelled}, return_when=asyncio.FIRST_COMPLETED)
-        if acquire.done() and not acquire.cancelled():
+        if await self._acquire_sem_with_cancel(sem):
             self._pipeline_held = True
-        else:
-            acquire.cancel()
-            await asyncio.gather(acquire, return_exceptions=True)
-        if not cancelled.done():
-            cancelled.cancel()
-            await asyncio.gather(cancelled, return_exceptions=True)
+            self._pipeline_sem = sem
         if self.cancel_flag.is_set():
             raise PipelineCancelled()
 
     def _release_pipeline_slot(self) -> None:
         if self._pipeline_held:
             self._pipeline_held = False
-            _get_pipeline_semaphore().release()
+            sem = getattr(self, "_pipeline_sem", None) or _get_pipeline_semaphore()
+            self._pipeline_sem = None
+            sem.release()
 
     async def _auto_save_if_enabled(self, ctx: PipelineContext) -> None:
         if self.mode != "full":
@@ -1186,15 +1195,17 @@ class PipelineOrchestrator:
                 logger.exception(f"Pipeline failed for job {self.job_id}: {exc}")
                 await self._handle_failure(str(exc))
         finally:
-            self._release_gpu()
-            self._release_pipeline_slot()
-            self._delete_audio()
-            await self._stop_frame_sampling(ctx)
-            await self._stop_burned_detection(ctx)
-            self._persist_usage(ctx)
-            await self._record_history()  # no-op unless an unexpected exit skipped it above
-            log_job_summary(self.job_id, ctx)
-            active_pipelines.pop(self.job_id, None)
+            try:
+                self._release_gpu()
+                self._release_pipeline_slot()
+                self._delete_audio()
+                await self._stop_frame_sampling(ctx)
+                await self._stop_burned_detection(ctx)
+                self._persist_usage(ctx)
+                await self._record_history()  # no-op unless an unexpected exit skipped it above
+                log_job_summary(self.job_id, ctx)
+            finally:
+                active_pipelines.pop(self.job_id, None)
 
     async def _start_language_copies(self) -> None:
         """The extra target languages asked for at creation: a translated copy per language."""

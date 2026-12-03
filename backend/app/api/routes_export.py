@@ -39,9 +39,10 @@ def _build_filename(job: Job, use_translated: bool, ext: str, bilingual: bool = 
 
 def _attachment_headers(filename: str) -> dict:
     """Content-Disposition that works for non-ASCII names (RFC 6266 / RFC 5987)."""
-    ascii_fallback = filename.encode("ascii", "replace").decode("ascii").replace("?", "_").replace('"', "_")
+    clean_name = filename.replace("\r", "").replace("\n", "").replace("\x00", "")
+    ascii_fallback = clean_name.encode("ascii", "replace").decode("ascii").replace("?", "_").replace('"', "_")
     return {
-        "Content-Disposition": f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{quote(filename)}",
+        "Content-Disposition": f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{quote(clean_name)}",
         "Cache-Control": "no-cache",
     }
 
@@ -287,6 +288,19 @@ def export_docx(
     )
 
 
+def _validate_local_video_for_write(video_path_str: str) -> Path:
+    from app.api.routes_media import reject_network_path, validate_media_path
+
+    if not video_path_str or not video_path_str.strip():
+        raise HTTPException(status_code=400, detail="This project has no linked local video yet.")
+    reject_network_path(video_path_str)
+    vp = Path(video_path_str)
+    validate_media_path(vp)
+    if not vp.is_file():
+        raise HTTPException(status_code=404, detail=f"Video file not found on disk: {video_path_str}")
+    return vp
+
+
 @router.post("/{job_id}/export/save-next-to-video", response_model=SaveNextToVideoResponse)
 def save_next_to_video(job_id: str, req: SaveNextToVideoRequest, session: Session = Depends(get_session)):
     """Write the subtitles into the video's own folder, named for media servers (Movie.he.srt).
@@ -308,7 +322,8 @@ def save_next_to_video(job_id: str, req: SaveNextToVideoRequest, session: Sessio
             )
         if not any(seg.translated_text for seg in job.segments) and req.use_translated:
             raise HTTPException(status_code=400, detail="This project has no translation to save yet.")
-        folder = Path(job.video_path).parent
+        video_path = _validate_local_video_for_write(job.video_path)
+        folder = video_path.parent
         if not folder.is_dir():
             raise HTTPException(status_code=404, detail=f"The video's folder no longer exists: {folder}")
 
@@ -330,12 +345,21 @@ def save_next_to_video(job_id: str, req: SaveNextToVideoRequest, session: Sessio
 
 def auto_save_job_srt(job_id: str) -> Optional[str]:
     """Automatically write the job's SRT next to its local video file when auto_save_srt is enabled."""
+    from app.api.routes_media import reject_network_path, validate_media_path
+
     with history.job_lock(job_id), Session(engine) as session:
         session.expire_all()
         job = session.get(Job, job_id)
         if not job or job.is_upload or not getattr(job, "auto_save_srt", False) or not job.segments:
             return None
-        folder = Path(job.video_path).parent
+        if not job.video_path or not job.video_path.strip():
+            raise FileNotFoundError("Video path is missing")
+        reject_network_path(job.video_path)
+        vp = Path(job.video_path)
+        validate_media_path(vp)
+        if not vp.is_file():
+            raise FileNotFoundError(f"Video file not found: {vp}")
+        folder = vp.parent
         if not folder.is_dir():
             raise FileNotFoundError(f"Video folder not found: {folder}")
         use_translated = bool(job.enable_translation and any(seg.translated_text for seg in job.segments))
@@ -381,18 +405,17 @@ async def start_embed_video(job_id: str, req: EmbedVideoRequest, session: Sessio
     from app.core import video_embed as ve
 
     def prepare():
-        # In a worker thread: job_lock is a threading.Lock (a long /retime may hold it), and
-        # waiting for it on the event loop would freeze the whole server.
-        with history.job_lock(job_id):
-            session.expire_all()
-            job = session.get(Job, job_id)
+        # In a worker thread with its own Session: job_lock is a threading.Lock (a long /retime may
+        # hold it), and waiting for it on the event loop would freeze the whole server.
+        with history.job_lock(job_id), Session(engine) as s:
+            job = s.get(Job, job_id)
             if not job:
                 raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
             if not any(seg.id for seg in job.segments):
                 raise HTTPException(status_code=400, detail="This project has no subtitles yet.")
             if req.use_translated and not any(seg.translated_text for seg in job.segments):
                 raise HTTPException(status_code=400, detail="This project has no translation to embed yet.")
-            video = Path(job.video_path)
+            video = _validate_local_video_for_write(job.video_path) if not job.is_upload else Path(job.video_path)
             if not video.is_file():
                 raise HTTPException(status_code=404, detail=f"The video file no longer exists: {video}")
             if ve.running_task(job_id):
@@ -641,6 +664,7 @@ def _job_log_header(job: Job) -> str:
 @router.get("/{job_id}/export/log")
 def export_job_log(job_id: str, session: Session = Depends(get_session)):
     """Everything logged while this job ran (all runs, incl. retranslations), with a summary on top."""
+    from app.core import diagnostics
     from app.core.job_logging import job_log_path
 
     job = session.get(Job, job_id)
@@ -651,9 +675,13 @@ def export_job_log(job_id: str, session: Session = Depends(get_session)):
         body = path.read_text(encoding="utf-8", errors="replace")
     else:
         body = "(No log was recorded for this job - it ran before detailed logging was added.)\n"
-    content = _job_log_header(job) + "\n" + "=" * 30 + " log " + "=" * 30 + "\n" + body
+    content = diagnostics.redact(
+        _job_log_header(job) + "\n" + "=" * 30 + " log " + "=" * 30 + "\n" + body,
+        extra_secrets=diagnostics._known_secrets(),
+    )
+    stem = safe_basename(Path(job.file_name).stem, fallback="job")
     return Response(
         content=content.encode("utf-8"),
         media_type="text/plain; charset=utf-8",
-        headers=_attachment_headers(f"{Path(job.file_name).stem}.{job.id}.log"),
+        headers=_attachment_headers(f"{stem}.{job.id}.log"),
     )

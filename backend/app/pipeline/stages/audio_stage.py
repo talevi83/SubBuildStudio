@@ -114,7 +114,10 @@ async def _run_ffmpeg(
         if process.returncode is None:
             process.kill()
             await process.wait()
-    stderr = await stderr_task
+        if not stderr_task.done():
+            stderr_task.cancel()
+        stderr_res = await asyncio.gather(stderr_task, return_exceptions=True)
+    stderr = stderr_res[0] if stderr_res and isinstance(stderr_res[0], bytes) else b""
     if process.returncode != 0:
         error_msg = stderr.decode(errors="ignore")[-2000:] if stderr else "Unknown FFmpeg error"
         raise RuntimeError(f"FFmpeg audio extraction failed: {error_msg}")

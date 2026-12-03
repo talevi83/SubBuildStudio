@@ -169,9 +169,15 @@ def _serialize_blocks(
     )
 
     def _format_part(cue_text: str, is_top: bool) -> str:
+        # Collapse embedded blank lines so SRT/WebVTT cue boundaries cannot be broken.
+        cleaned_lines = [ln.strip() for ln in cue_text.splitlines() if ln.strip()]
+        cue_text = "\n".join(cleaned_lines)
         if is_top:
             cue_text = _ensure_brackets(cue_text)
         formatted = split_long_lines(cue_text, max_chars_per_line=max_chars_per_line)
+        formatted = "\n".join(ln for ln in formatted.splitlines() if ln.strip())
+        if fmt == "vtt":
+            formatted = formatted.replace("-->", "--&gt;")
         return apply_rtl_fix(formatted) if apply_rtl else formatted
 
     def _append_formatted(formatted_text: str, start_time: float, end_time: float, is_top: bool) -> None:
