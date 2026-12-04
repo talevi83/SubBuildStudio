@@ -627,7 +627,7 @@ export const api = {
   ): Promise<import('../types').BulkSaveNextToVideoResult> {
     return request(
       `${API_BASE}/jobs/bulk-save-next-to-video`,
-      json('POST', { job_ids: jobIds, format: options?.format ?? 'srt', overwrite: options?.overwrite ?? true }),
+      json('POST', { job_ids: jobIds, format: options?.format ?? 'srt', overwrite: options?.overwrite ?? false }),
       'Could not save subtitles next to videos'
     );
   },
@@ -684,5 +684,45 @@ export const api = {
 
   getServerLogUrl(): string {
     return `${API_BASE}/system/log`;
+  },
+
+  /** Try a watch-folder file again whose project could not be started the first time */
+  retryWatchFile(folderId: string, fileName: string): Promise<import('../types').WatchFolder[]> {
+    return request(
+      `${API_BASE}/watch-folders/${encodeURIComponent(folderId)}/retry`,
+      json('POST', { file_name: fileName }),
+      'Could not start the project'
+    );
+  },
+
+  /** Whether the project queue is paused (waiting projects don't start while it is) */
+  getQueueState(): Promise<{ paused: boolean }> {
+    return request(`${API_BASE}/system/queue`, undefined, 'Could not read the queue');
+  },
+
+  setQueuePaused(paused: boolean): Promise<{ paused: boolean }> {
+    return request(`${API_BASE}/system/queue`, json('PUT', { paused }), 'Could not change the queue');
+  },
+
+  /** The automatic copies of the projects database */
+  listBackups(): Promise<import('../types').BackupsState> {
+    return request(`${API_BASE}/storage/backups`, undefined, 'Could not list the backups');
+  },
+
+  backupNow(): Promise<import('../types').BackupsState> {
+    return request(`${API_BASE}/storage/backups`, { method: 'POST' }, 'Backup failed');
+  },
+
+  /** Restore a backup when the app starts next time */
+  restoreBackup(name: string): Promise<import('../types').BackupsState> {
+    return request(
+      `${API_BASE}/storage/backups/${encodeURIComponent(name)}/restore`,
+      { method: 'POST' },
+      'Could not schedule the restore'
+    );
+  },
+
+  cancelRestore(): Promise<import('../types').BackupsState> {
+    return request(`${API_BASE}/storage/backups/restore`, { method: 'DELETE' }, 'Could not cancel the restore');
   },
 };

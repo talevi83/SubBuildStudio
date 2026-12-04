@@ -56,6 +56,36 @@ def current_job_id() -> Optional[str]:
     return _current_job.get()
 
 
+class SecretRedactingFilter(logging.Filter):
+    """Scrubs API keys and tokens from every record before a handler writes it.
+
+    Some services take their key in the URL (``?api_key=...``) and httpx logs every request URL
+    at INFO, so without this such a key would land in server.log and the job logs in plain text. The record is rewritten once (message formatted, args dropped) so each handler that
+    runs after this one sees the same clean text.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True
+        from app.core.diagnostics import redact_secrets
+
+        clean = redact_secrets(message)
+        if clean != message:
+            record.msg = clean
+            record.args = None
+        return True
+
+
+_REDACTOR = SecretRedactingFilter()
+
+
+def _add_redactor(handler: logging.Handler) -> None:
+    if not any(isinstance(f, SecretRedactingFilter) for f in handler.filters):
+        handler.addFilter(_REDACTOR)
+
+
 class JobLogHandler(logging.Handler):
     """Appends records emitted under job_context() to storage/logs/jobs/<job_id>.log."""
 
@@ -93,9 +123,45 @@ def setup_logging(level: int = logging.INFO) -> None:
         jobs._subbuild = True  # type: ignore[attr-defined]
         root.addHandler(server)
         root.addHandler(jobs)
+    for handler in root.handlers:
+        _add_redactor(handler)
 
 
 def delete_job_log(job_id: str) -> None:
     path = job_log_path(job_id)
     if path is not None:
         path.unlink(missing_ok=True)
+
+
+_SCRUB_MARKER = ".secrets-scrubbed-v1"
+
+
+def scrub_existing_logs() -> int:
+    """Once per install: remove API keys that older versions wrote into the log files (a key in a
+    logged request URL, for one). Returns the number of files rewritten."""
+    from app.core.diagnostics import _known_secrets, redact_secrets
+
+    folder = logs_dir()
+    marker = folder / _SCRUB_MARKER
+    if marker.exists():
+        return 0
+    extra = _known_secrets()
+    changed = 0
+    # launcher.log (the desktop app's stdout/stderr) sits beside the storage folder
+    launcher_log = settings.storage_dir.resolve().parent / "launcher.log"
+    for path in [*folder.glob("server.log*"), *(folder / "jobs").glob("*.log"), launcher_log]:
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            clean = redact_secrets(text, extra_secrets=extra)
+            if clean != text:
+                path.write_text(clean, encoding="utf-8")
+                changed += 1
+        except OSError:
+            continue
+    try:
+        marker.write_text("1", encoding="ascii")
+    except OSError:
+        pass
+    return changed

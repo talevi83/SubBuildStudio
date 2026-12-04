@@ -2,6 +2,8 @@ import React, { useState, useRef, useMemo, useCallback, useDeferredValue, useEff
 import { AlertTriangle, Check, ChevronDown, ChevronUp, Loader2, RotateCcw, X } from 'lucide-react';
 import { useJobStore } from '../../store/useJobStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
+import { useUiStore } from '../../store/useUiStore';
+import { languageCode } from '../ingest/languages';
 import { inferProviderFromModelId, isAnyAiReady, isProviderReady } from '../settings/labels';
 import { isActiveStatus, isRtlLanguage } from '../../types';
 import type { Gender, SubtitleSegment } from '../../types';
@@ -116,6 +118,9 @@ export const SubtitleTable: React.FC = () => {
   }, [segments]);
   const isRtl = isRtlLanguage(jobTargetLanguage);
   const isRtlSource = isRtlLanguage(jobDetectedLanguage || jobSourceLanguage);
+  const spellCheck = useUiStore((s) => s.spellCheck);
+  const sourceLang = languageCode(jobDetectedLanguage || jobSourceLanguage);
+  const targetLang = languageCode(jobTargetLanguage);
   const speakerEntries = useMemo(() => (speakers ? Object.entries(speakers) : []), [speakers]);
   const hasAnySpeakers = speakerEntries.length > 0 || segments.some((s) => Boolean(s.speaker));
   const jobFinished = !!jobId && !isActiveStatus(jobStatus);
@@ -705,6 +710,9 @@ export const SubtitleTable: React.FC = () => {
                       isSelected={selectedSegmentIndex === seg.index}
                       isRtl={isRtl}
                       isRtlSource={isRtlSource}
+                      spellCheck={spellCheck}
+                      sourceLang={sourceLang}
+                      targetLang={targetLang}
                       translationEnabled={translationEnabled}
                       maxCps={maxCps}
                       speakers={speakers}

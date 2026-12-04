@@ -25,6 +25,7 @@ import { MissingVideoBanner } from './components/studio/MissingVideoBanner';
 import { SettingsScreen } from './components/settings/SettingsScreen';
 import { HelpSection } from './components/settings/HelpSection';
 import { FirstRunApiKeyModal } from './components/settings/ApiKeySection';
+import { OnboardingWizard } from './components/common/OnboardingWizard';
 import { useJobFinishedAlerts } from './hooks/useJobFinishedAlerts';
 
 const MAX_ERRORS = 4;
@@ -271,6 +272,7 @@ export const App: React.FC = () => {
       <NoticeToast />
       <ConfirmDialog />
       <ShortcutsDialog />
+      <OnboardingWizard />
       <FirstRunApiKeyModal />
       <UpdateAvailableDialog />
       <GpuLibsDialog />

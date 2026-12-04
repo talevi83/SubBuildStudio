@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, FolderOpen, FolderSearch, Loader2, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, FolderOpen, FolderSearch, Loader2, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useT } from '../../i18n';
 import { useJobStore } from '../../store/useJobStore';
@@ -156,9 +156,24 @@ export const WatchFoldersSection: React.FC = () => {
                           {r.file_name}
                         </button>
                       ) : (
-                        <span className="text-rose-300 truncate" dir="auto" title={r.error || ''}>
-                          {r.file_name} - {r.error}
-                        </span>
+                        <>
+                          <span className="text-rose-300 truncate" dir="auto" title={r.error || ''}>
+                            {r.file_name} - {r.error}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              const ok = await run(() => api.retryWatchFile(f.id, r.file_name));
+                              if (ok) void useJobStore.getState().fetchJobs();
+                            }}
+                            data-testid="watch-retry"
+                            className="inline-flex items-center gap-1 flex-shrink-0 text-cyan-300 hover:text-cyan-200 underline cursor-pointer disabled:opacity-40"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            {t('extras.watchRetry')}
+                          </button>
+                        </>
                       )}
                     </li>
                   ))}

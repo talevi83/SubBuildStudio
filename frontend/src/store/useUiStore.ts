@@ -237,12 +237,18 @@ export function clampStudioSplitRatio(value: unknown): number {
   return Math.max(MIN_STUDIO_SPLIT_RATIO, Math.min(MAX_STUDIO_SPLIT_RATIO, Math.round(num * 1000) / 1000));
 }
 
-function load(): {
+interface PersistedUi {
   language?: Language;
   theme?: Theme;
   subtitleStyle?: Partial<SubtitleStyleSettings>;
   studioSplitRatio?: number;
-} {
+  /** Underline misspelled words while editing subtitles (the browser's own dictionary) */
+  spellCheck?: boolean;
+  /** The welcome tour was finished or skipped */
+  onboardingDone?: boolean;
+}
+
+function load(): PersistedUi {
   try {
     return JSON.parse(getItemWithLegacy(STORAGE_KEY) || '{}');
   } catch {
@@ -250,9 +256,9 @@ function load(): {
   }
 }
 
-function save(language: Language, theme: Theme, subtitleStyle: SubtitleStyleSettings, studioSplitRatio: number) {
+function save(state: Required<Pick<PersistedUi, 'language' | 'theme' | 'studioSplitRatio' | 'spellCheck' | 'onboardingDone'>> & { subtitleStyle: SubtitleStyleSettings }) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ language, theme, subtitleStyle, studioSplitRatio }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     /* storage unavailable — preferences just won't persist */
   }
@@ -271,6 +277,13 @@ const browserLanguage: Language =
   typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('he') ? 'he' : 'en';
 
 interface UiState {
+  spellCheck: boolean;
+  setSpellCheck: (on: boolean) => void;
+  onboardingDone: boolean;
+  setOnboardingDone: (done: boolean) => void;
+  /** The welcome tour, opened again from Help (not persisted) */
+  tourOpen: boolean;
+  setTourOpen: (open: boolean) => void;
   language: Language;
   theme: Theme;
   view: View;
@@ -287,38 +300,50 @@ interface UiState {
   setShortcutsOpen: (open: boolean) => void;
 }
 
-export const useUiStore = create<UiState>((set, get) => ({
+export const useUiStore = create<UiState>((set, get) => {
+  const persist = (patch: Partial<UiState>) => {
+    const next = { ...get(), ...patch };
+    save({
+      language: next.language,
+      theme: next.theme,
+      subtitleStyle: next.subtitleStyle,
+      studioSplitRatio: next.studioSplitRatio,
+      spellCheck: next.spellCheck,
+      onboardingDone: next.onboardingDone,
+    });
+    set(patch);
+  };
+  return {
+  spellCheck: saved.spellCheck ?? true,
+  setSpellCheck: (spellCheck) => persist({ spellCheck }),
+  onboardingDone: saved.onboardingDone ?? false,
+  setOnboardingDone: (onboardingDone) => persist({ onboardingDone }),
+  tourOpen: false,
+  setTourOpen: (tourOpen) => set({ tourOpen }),
   language: saved.language || browserLanguage,
   theme: saved.theme || 'dark',
   view: 'studio',
   subtitleStyle: sanitizeSubtitleStyle(saved.subtitleStyle),
   studioSplitRatio: clampStudioSplitRatio(saved.studioSplitRatio),
   setLanguage: (language) => {
-    save(language, get().theme, get().subtitleStyle, get().studioSplitRatio);
     applyToDocument(language, get().theme);
-    set({ language });
+    persist({ language });
   },
   setTheme: (theme) => {
-    save(get().language, theme, get().subtitleStyle, get().studioSplitRatio);
     applyToDocument(get().language, theme);
-    set({ theme });
+    persist({ theme });
   },
   setView: (view) => set({ view }),
   setSubtitleStyle: (patch) => {
-    const next = sanitizeSubtitleStyle({ ...get().subtitleStyle, ...patch });
-    save(get().language, get().theme, next, get().studioSplitRatio);
-    set({ subtitleStyle: next });
+    persist({ subtitleStyle: sanitizeSubtitleStyle({ ...get().subtitleStyle, ...patch }) });
   },
   resetSubtitleStyle: () => {
-    const next = { ...DEFAULT_SUBTITLE_STYLE };
-    save(get().language, get().theme, next, get().studioSplitRatio);
-    set({ subtitleStyle: next });
+    persist({ subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE } });
   },
   setStudioSplitRatio: (ratio) => {
-    const next = clampStudioSplitRatio(ratio);
-    save(get().language, get().theme, get().subtitleStyle, next);
-    set({ studioSplitRatio: next });
+    persist({ studioSplitRatio: clampStudioSplitRatio(ratio) });
   },
   shortcutsOpen: false,
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
-}));
+  };
+});

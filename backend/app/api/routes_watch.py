@@ -53,3 +53,21 @@ def remove_watch_folder(folder_id: str):
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     return wf.folders_with_activity()
+
+
+class WatchFolderRetry(BaseModel):
+    file_name: str = Field(min_length=1, max_length=512)
+
+
+@router.post("/{folder_id}/retry")
+async def retry_watch_file(folder_id: str, req: WatchFolderRetry):
+    """Try a file again whose project could not be started the first time."""
+    try:
+        await wf.watch_service.retry_file(folder_id, req.file_name)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return wf.folders_with_activity()

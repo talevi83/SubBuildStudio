@@ -601,6 +601,9 @@ describe('Multi-Provider AI Settings & Key Vault UI', () => {
     fireEvent.click(view.getByTestId('check-updates-btn'));
     await waitFor(() => expect(checkSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(view.getByTestId('update-status-text').textContent).toContain('v1.6.0'));
+    // The status already says v1.6.0 before the check finishes (it starts from systemInfo.update),
+    // and the button stays disabled until it does: on a slow CI machine a click before that is lost
+    await waitFor(() => expect((view.getByTestId('apply-update-btn') as HTMLButtonElement).disabled).toBe(false));
 
     fireEvent.click(view.getByTestId('apply-update-btn'));
     await waitFor(() => expect(applySpy).toHaveBeenCalledTimes(1));

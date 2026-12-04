@@ -60,3 +60,47 @@ def storage_clean(req: CleanRequest, session: Session = Depends(get_session)):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return CleanResponse(freed_bytes=sum(v["bytes"] for v in removed.values()), removed=removed)
+
+
+def _backups_response() -> dict:
+    from app.core import db_backup
+
+    return {"backups": db_backup.list_backups(), "pending_restore": db_backup.pending_restore(), "keep": db_backup.KEEP}
+
+
+@router.get("/backups")
+def get_backups():
+    """The automatic copies of the projects database (newest first)."""
+    return _backups_response()
+
+
+@router.post("/backups")
+def backup_now():
+    """Make a copy of the projects database now."""
+    from app.core import db_backup
+
+    try:
+        db_backup.create_backup()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Backup failed: {exc}")
+    return _backups_response()
+
+
+@router.post("/backups/{name}/restore")
+def restore_backup(name: str):
+    """Bring the projects back to this copy when the app starts next time."""
+    from app.core import db_backup
+
+    try:
+        db_backup.request_restore(name)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return _backups_response()
+
+
+@router.delete("/backups/restore")
+def cancel_backup_restore():
+    from app.core import db_backup
+
+    db_backup.cancel_restore()
+    return _backups_response()

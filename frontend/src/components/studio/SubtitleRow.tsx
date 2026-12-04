@@ -25,6 +25,10 @@ interface SubtitleRowProps {
   isSelected: boolean;
   isRtl: boolean;
   isRtlSource?: boolean;
+  /** Spell check while editing, in the language of each column (codes like "he"; null = unknown) */
+  spellCheck?: boolean;
+  sourceLang?: string | null;
+  targetLang?: string | null;
   translationEnabled: boolean;
   maxCps: number;
   speakers?: Record<string, SpeakerProfile> | null;
@@ -73,8 +77,10 @@ const EditableText: React.FC<{
   dir: 'rtl' | 'ltr' | 'auto';
   placeholder?: string;
   className: string;
+  spellCheck?: boolean;
+  lang?: string | null;
   onCommit: (value: string) => void;
-}> = ({ value, disabled, dir, placeholder, className, onCommit }) => {
+}> = ({ value, disabled, dir, placeholder, className, spellCheck = false, lang, onCommit }) => {
   const t = useT();
   const [draft, setDraft] = useState(value);
   const [focused, setFocused] = useState(false);
@@ -130,6 +136,8 @@ const EditableText: React.FC<{
         value={draft}
         disabled={disabled}
         placeholder={placeholder}
+        spellCheck={spellCheck}
+        lang={lang || undefined}
         onFocus={() => setFocused(true)}
         onChange={(e) => {
           dirty.current = true;
@@ -245,6 +253,9 @@ const SubtitleRowInner: React.FC<SubtitleRowProps> = ({
   isSelected,
   isRtl,
   isRtlSource,
+  spellCheck = false,
+  sourceLang = null,
+  targetLang = null,
   translationEnabled,
   maxCps,
   speakers,
@@ -685,6 +696,8 @@ const SubtitleRowInner: React.FC<SubtitleRowProps> = ({
           disabled={!editable}
           dir="auto"
           className={`${textareaClass} border-transparent text-zinc-200${isRtlSource ? ' font-rtl-hebrew' : ''}`}
+          spellCheck={spellCheck}
+          lang={sourceLang}
           onCommit={commit('original_text')}
         />
       </td>
@@ -698,6 +711,8 @@ const SubtitleRowInner: React.FC<SubtitleRowProps> = ({
           className={`${textareaClass} ${
             failed ? 'border-rose-500/50 placeholder-rose-400/70' : 'border-transparent'
           } text-amber-300 font-rtl-hebrew`}
+          spellCheck={spellCheck}
+          lang={targetLang}
           onCommit={commit('translated_text')}
         />
         {failed && (

@@ -13,7 +13,7 @@ import {
 import { useT, formatUsd } from '../../i18n';
 import { isActiveStatus } from '../../types';
 import { languageCode } from '../ingest/languages';
-import { Film, PlusCircle, Cpu, Trash2, CheckCircle2, AlertCircle, Loader2, Settings, HelpCircle, X, Clock, Ban, FolderInput, Search, Save, Archive } from 'lucide-react';
+import { Film, PlusCircle, Cpu, Trash2, CheckCircle2, AlertCircle, Loader2, Settings, HelpCircle, X, Clock, Ban, FolderInput, Search, Save, Archive, Pause, Play } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
   const jobs = useJobStore((s) => s.jobs);
@@ -113,9 +113,25 @@ export const Sidebar: React.FC = () => {
     setBulkExportBusy(true);
     try {
       const res = await api.bulkSaveNextToVideo(ids);
-      const skipped =
-        res.skipped_count > 0 ? t('sidebar.bulkSkippedSuffix', { count: res.skipped_count }) : '';
-      setBulkFeedback(t('sidebar.bulkSavedSummary', { saved: res.saved_count, skipped }));
+      let saved = res.saved_count;
+      let skippedCount = res.skipped_count;
+      // Files already next to their videos are never replaced without asking (they may be hand-edited)
+      const existing = res.items.filter((item) => item.exists).map((item) => item.job_id);
+      if (existing.length > 0) {
+        const replace = await confirmDialog({
+          title: t('extras.bulkExistsTitle', { count: existing.length }),
+          message: t('extras.bulkExistsMessage'),
+          confirmLabel: t('extras.bulkReplace'),
+          danger: true,
+        });
+        if (replace) {
+          const again = await api.bulkSaveNextToVideo(existing, { overwrite: true });
+          saved += again.saved_count;
+          skippedCount -= again.saved_count;
+        }
+      }
+      const skipped = skippedCount > 0 ? t('sidebar.bulkSkippedSuffix', { count: skippedCount }) : '';
+      setBulkFeedback(t('sidebar.bulkSavedSummary', { saved, skipped }));
     } catch (e: unknown) {
       setBulkFeedback(e instanceof Error ? e.message : String(e));
     } finally {
@@ -210,7 +226,32 @@ export const Sidebar: React.FC = () => {
   const activeQueueJobs = jobs.filter((j) => isActiveStatus(j.status));
   const queuedJobs = activeQueueJobs.filter((j) => j.status === 'QUEUED' || j.status === 'IDLE');
   const runningJobs = activeQueueJobs.filter((j) => j.status !== 'QUEUED' && j.status !== 'IDLE');
-  const showQueueBar = activeQueueJobs.length > 1 || queuedJobs.length > 0;
+  const [queuePaused, setQueuePaused] = useState(false);
+  const [queueBusy, setQueueBusy] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    // Tolerates test doubles of `api` that don't have the queue calls
+    void Promise.resolve(typeof api.getQueueState === 'function' ? api.getQueueState() : null)
+      .then((state) => {
+        if (!cancelled && state) setQueuePaused(Boolean(state.paused));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [queuedJobs.length]);
+  const toggleQueuePaused = async () => {
+    setQueueBusy(true);
+    try {
+      setQueuePaused((await api.setQueuePaused(!queuePaused)).paused);
+      void fetchJobs();
+    } catch {
+      /* the button stays as it was */
+    } finally {
+      setQueueBusy(false);
+    }
+  };
+  const showQueueBar = activeQueueJobs.length > 1 || queuedJobs.length > 0 || queuePaused;
   const queueProgress =
     activeQueueJobs.length > 0
       ? Math.round(activeQueueJobs.reduce((acc, j) => acc + (j.progress_percent || 0), 0) / activeQueueJobs.length)
@@ -405,6 +446,17 @@ export const Sidebar: React.FC = () => {
               </span>
               <button
                 type="button"
+                onClick={() => void toggleQueuePaused()}
+                disabled={queueBusy}
+                data-testid="sidebar-pause-queue-btn"
+                title={t('extras.queuePausedHint')}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-700/80 hover:bg-zinc-600 text-white text-[10px] font-semibold transition-colors cursor-pointer flex-shrink-0 disabled:opacity-50"
+              >
+                {queuePaused ? <Play className="w-2.5 h-2.5" /> : <Pause className="w-2.5 h-2.5" />}
+                {queuePaused ? t('extras.resumeQueue') : t('extras.pauseQueue')}
+              </button>
+              <button
+                type="button"
                 onClick={() => void cancelAllActiveJobs()}
                 data-testid="sidebar-cancel-queue-btn"
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-600/80 hover:bg-rose-500 text-white text-[10px] font-semibold transition-colors cursor-pointer flex-shrink-0"
@@ -413,6 +465,11 @@ export const Sidebar: React.FC = () => {
                 {t('sidebar.cancelQueue')}
               </button>
             </div>
+            {queuePaused && (
+              <p className="text-[10px] text-amber-300 leading-snug" data-testid="sidebar-queue-paused">
+                {t('extras.queuePaused')} · {t('extras.queuePausedHint')}
+              </p>
+            )}
             <div className="h-1.5 rounded-full bg-zinc-800 overflow-hidden" dir="ltr">
               <div
                 className="h-full bg-indigo-500 transition-all duration-300"

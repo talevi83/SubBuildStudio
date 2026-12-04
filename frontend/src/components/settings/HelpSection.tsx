@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useUiStore } from '../../store/useUiStore';
 import { useT } from '../../i18n';
 import type { MessageKey } from '../../i18n';
-import { ArrowLeft, HelpCircle, ChevronDown, BookOpen } from 'lucide-react';
+import { ArrowLeft, HelpCircle, ChevronDown, BookOpen, Sparkles } from 'lucide-react';
 
 const card = 'bg-surface border border-line rounded-xl p-5 shadow-lg space-y-4';
 
@@ -27,19 +27,31 @@ const WORKFLOW_STEPS: { title: MessageKey; text: MessageKey }[] = [
 export const HelpSection: React.FC = () => {
   const t = useT();
   const setView = useUiStore((s) => s.setView);
+  const setTourOpen = useUiStore((s) => s.setTourOpen);
   const [openIndex, setOpenIndex] = useState<number | null>(0);
 
   return (
     <div className="max-w-4xl mx-auto space-y-6 pb-10" data-testid="help-qa-screen">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold tracking-tight text-zinc-50">{t('settings.help.title')}</h1>
-        <button
-          onClick={() => setView('studio')}
-          className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
-          {t('settings.back')}
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setTourOpen(true)}
+            data-testid="help-show-tour"
+            className="flex items-center gap-1.5 text-xs text-indigo-300 hover:text-indigo-200 cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            {t('extras.showTour')}
+          </button>
+          <button
+            onClick={() => setView('studio')}
+            className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+            {t('settings.back')}
+          </button>
+        </div>
       </div>
 
       {/* 4-Step Quick-Start Workflow */}

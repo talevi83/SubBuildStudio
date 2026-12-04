@@ -240,6 +240,8 @@ class WatchFolderService:
             return started
         seen = _seen()
         changed = False
+        # Only the records this scan wrote are merged back, so a retry made meanwhile isn't undone
+        updates: Dict[str, Dict[str, Dict[str, Any]]] = {}
         now = self._clock()
         for folder in folders:
             path = Path(folder["path"])
@@ -266,6 +268,7 @@ class WatchFolderService:
                     record["error"] = str(detail)[:300]
                     logger.warning(f"Watch folder {path}: could not start a project for {name}: {detail}")
                 done[name] = record
+                updates.setdefault(folder["id"], {})[name] = record
                 changed = True
             # Forget candidates that disappeared (moved away mid-copy)
             for key in [k for k in self._candidates if k[0] == folder["id"] and k[1] not in current]:
@@ -273,11 +276,40 @@ class WatchFolderService:
         if changed:
             with _lock:
                 latest = _seen()
-                for folder_id, files in seen.items():
+                for folder_id, files in updates.items():
                     if any(f["id"] == folder_id for f in list_folders()):
                         latest.setdefault(folder_id, {}).update(files)
                 _write(_seen_path(), latest)
         return started
+
+    async def retry_file(self, folder_id: str, name: str) -> str:
+        """Start a project now for a file whose first attempt failed (no API key yet, disk full...).
+        Returns the new project id; the file's record gets it, or the new error."""
+        folder = next((f for f in list_folders() if f["id"] == folder_id), None)
+        if folder is None:
+            raise LookupError("Watch folder not found")
+        clean = Path(name or "").name
+        if not clean or clean != name or not is_candidate(clean):
+            raise ValueError("Not a video of this folder")
+        video = Path(folder["path"]) / clean
+        if not video.is_file():
+            raise ValueError(f"The file is no longer in the folder: {clean}")
+        st = video.stat()
+        record: Dict[str, Any] = {"size": int(st.st_size), "mtime": int(st.st_mtime_ns), "at": _now_iso(), "job_id": None}
+        try:
+            record["job_id"] = await self._start_job(video, dict(folder.get("config") or {}))
+        except Exception as exc:
+            detail = getattr(exc, "detail", None) or str(exc) or exc.__class__.__name__
+            record["error"] = str(detail)[:300]
+        self._candidates.pop((folder_id, clean), None)
+        with _lock:
+            latest = _seen()
+            latest.setdefault(folder_id, {})[clean] = record
+            _write(_seen_path(), latest)
+        if record.get("error"):
+            raise RuntimeError(record["error"])
+        logger.info(f"Watch folder {folder['path']}: retried {clean} as {record['job_id']}")
+        return record["job_id"]
 
     async def run_forever(self) -> None:
         while True:

@@ -14,6 +14,8 @@ public class IngestPage extends BasePage {
 
     private static final By FIRST_RUN_MODAL = By.cssSelector("[data-testid='first-run-apikey-modal']");
     private static final By FIRST_RUN_SKIP_BTN = By.cssSelector("[data-testid='modal-apikey-skip']");
+    private static final By ONBOARDING = By.cssSelector("[data-testid='onboarding']");
+    private static final By ONBOARDING_SKIP_BTN = By.cssSelector("[data-testid='onboarding-skip']");
 
     private static final By MODE_TRANSCRIBE = By.cssSelector("[data-testid='mode-transcribe']");
     private static final By MODE_SYNC = By.cssSelector("[data-testid='mode-sync']");
@@ -44,11 +46,25 @@ public class IngestPage extends BasePage {
         return this;
     }
 
+    public boolean isOnboardingVisible() {
+        return isDisplayedQuick(ONBOARDING, Duration.ofSeconds(2));
+    }
+
+    /** The welcome tour shows on a fresh browser profile with no projects; the API-key modal follows it. */
+    public IngestPage dismissOnboardingIfPresent() {
+        if (isOnboardingVisible()) {
+            click(ONBOARDING_SKIP_BTN);
+            waitInvisible(ONBOARDING);
+        }
+        return this;
+    }
+
     public boolean isFirstRunModalVisible() {
         return isDisplayedQuick(FIRST_RUN_MODAL, Duration.ofSeconds(2));
     }
 
     public IngestPage dismissFirstRunModalIfPresent() {
+        dismissOnboardingIfPresent();
         if (isFirstRunModalVisible()) {
             click(FIRST_RUN_SKIP_BTN);
             waitInvisible(FIRST_RUN_MODAL);
