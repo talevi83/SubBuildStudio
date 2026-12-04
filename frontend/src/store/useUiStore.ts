@@ -1,5 +1,11 @@
 import { create } from 'zustand';
 import { getItemWithLegacy } from '../utils/legacyStorage';
+import {
+  DEFAULT_SETTINGS_LAYOUT,
+  sanitizeSettingsLayout,
+  type SettingsLayout,
+  type SettingsWidgetSize,
+} from '../components/settings/settingsWidgets';
 import type { EmbedFontSize, SubtitleFontFamily, SubtitleHighlightMode, SubtitleStyleSettings } from '../types';
 
 export type Language = 'en' | 'he';
@@ -246,6 +252,8 @@ interface PersistedUi {
   spellCheck?: boolean;
   /** The welcome tour was finished or skipped */
   onboardingDone?: boolean;
+  /** User-customized widget order, visibility, and width in Settings */
+  settingsLayout?: Partial<SettingsLayout>;
 }
 
 function load(): PersistedUi {
@@ -256,7 +264,12 @@ function load(): PersistedUi {
   }
 }
 
-function save(state: Required<Pick<PersistedUi, 'language' | 'theme' | 'studioSplitRatio' | 'spellCheck' | 'onboardingDone'>> & { subtitleStyle: SubtitleStyleSettings }) {
+function save(
+  state: Required<Pick<PersistedUi, 'language' | 'theme' | 'studioSplitRatio' | 'spellCheck' | 'onboardingDone'>> & {
+    subtitleStyle: SubtitleStyleSettings;
+    settingsLayout: SettingsLayout;
+  },
+) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
@@ -298,6 +311,12 @@ interface UiState {
   /** The keyboard shortcuts window ("?") */
   shortcutsOpen: boolean;
   setShortcutsOpen: (open: boolean) => void;
+  settingsLayout: SettingsLayout;
+  setSettingsWidgetOrder: (order: string[]) => void;
+  setSettingsWidgetHidden: (id: string, hidden: boolean) => void;
+  showAllSettingsWidgets: () => void;
+  setSettingsWidgetSize: (id: string, size: SettingsWidgetSize) => void;
+  resetSettingsLayout: () => void;
 }
 
 export const useUiStore = create<UiState>((set, get) => {
@@ -310,6 +329,7 @@ export const useUiStore = create<UiState>((set, get) => {
       studioSplitRatio: next.studioSplitRatio,
       spellCheck: next.spellCheck,
       onboardingDone: next.onboardingDone,
+      settingsLayout: next.settingsLayout,
     });
     set(patch);
   };
@@ -345,5 +365,34 @@ export const useUiStore = create<UiState>((set, get) => {
   },
   shortcutsOpen: false,
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
+  settingsLayout: sanitizeSettingsLayout(saved.settingsLayout),
+  setSettingsWidgetOrder: (order) => {
+    const cur = get().settingsLayout;
+    persist({ settingsLayout: sanitizeSettingsLayout({ ...cur, order }) });
+  },
+  setSettingsWidgetHidden: (id, hidden) => {
+    const cur = get().settingsLayout;
+    const nextHidden = hidden
+      ? (cur.hidden.includes(id) ? cur.hidden : [...cur.hidden, id])
+      : cur.hidden.filter((item) => item !== id);
+    persist({ settingsLayout: sanitizeSettingsLayout({ ...cur, hidden: nextHidden }) });
+  },
+  showAllSettingsWidgets: () => {
+    const cur = get().settingsLayout;
+    persist({ settingsLayout: { ...cur, hidden: [] } });
+  },
+  setSettingsWidgetSize: (id, size) => {
+    const cur = get().settingsLayout;
+    const nextSizes = { ...cur.sizes };
+    if (size === 'default') {
+      delete nextSizes[id];
+    } else {
+      nextSizes[id] = size;
+    }
+    persist({ settingsLayout: sanitizeSettingsLayout({ ...cur, sizes: nextSizes }) });
+  },
+  resetSettingsLayout: () => {
+    persist({ settingsLayout: { ...DEFAULT_SETTINGS_LAYOUT, order: [], hidden: [], sizes: {} } });
+  },
   };
 });
