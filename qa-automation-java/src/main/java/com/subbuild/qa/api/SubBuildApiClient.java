@@ -7,6 +7,10 @@ import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -279,10 +283,28 @@ public class SubBuildApiClient {
     }
 
     public Response importProjectBytes(byte[] subbuildBytes) {
-        return RestAssured.given()
-                .spec(authedNoBodyType())
-                .multiPart("file", "project.subbuild", subbuildBytes, "application/octet-stream")
-                .post("/api/projects/import");
+        // RestAssured streams a byte[] multipart part as chunked (no Content-Length), which the
+        // upload-limit middleware rejects with 411. A File part has a known length, so the
+        // request carries Content-Length like a real browser upload does.
+        Path tmp = null;
+        try {
+            tmp = Files.createTempFile("subbuild-import-", ".subbuild");
+            Files.write(tmp, subbuildBytes);
+            return RestAssured.given()
+                    .spec(authedNoBodyType())
+                    .multiPart("file", tmp.toFile(), "application/octet-stream")
+                    .post("/api/projects/import");
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not stage .subbuild bytes for upload", e);
+        } finally {
+            if (tmp != null) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException ignored) {
+                    // best effort cleanup of a temp file
+                }
+            }
+        }
     }
 
     public Response bulkExportZip(List<String> jobIds, String format) {

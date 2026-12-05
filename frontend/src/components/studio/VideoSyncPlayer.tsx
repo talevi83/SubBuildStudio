@@ -630,7 +630,7 @@ export const VideoSyncPlayer: React.FC = () => {
       </div>
 
       {/* Transport: play, seek bar, time, fullscreen. Timelines stay left-to-right in RTL too. */}
-      <div className="px-4 py-2.5 bg-sunken border-t border-line flex items-center gap-3" dir="ltr">
+      <div className="px-4 py-2.5 bg-sunken border-t border-line flex flex-wrap items-center gap-x-3 gap-y-2" dir="ltr">
         <button
           onClick={togglePlay}
           className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition-colors cursor-pointer"
@@ -669,7 +669,7 @@ export const VideoSyncPlayer: React.FC = () => {
             setCurrentTime(nextTime);
             setVideoCurrentTime(nextTime);
           }}
-          className="flex-1 accent-indigo-500 cursor-pointer"
+          className="flex-1 min-w-[80px] accent-indigo-500 cursor-pointer"
           aria-label={t('player.seek')}
         />
         <span className="text-[11px] font-mono-time text-zinc-400 whitespace-nowrap">
