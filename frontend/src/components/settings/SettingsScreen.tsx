@@ -21,7 +21,19 @@ import { ApiKeySection } from './ApiKeySection';
 import { BackupsSection } from './BackupsSection';
 import { EditorSection } from './EditorSection';
 import {
-  ArrowLeft, AlertTriangle, Brain, Bug, ChevronDown, ChevronUp, Coins, Lightbulb, Moon, RefreshCw, Sun, Save, Loader2, Check, ExternalLink, PlugZap, CheckCircle2, XCircle,
+  SETTINGS_WIDGETS,
+  isLayoutCustomized,
+  moveWidgetInOrder,
+  resolveWidgetOrder,
+  stepWidgetInVisibleList,
+} from './settingsWidgets';
+import {
+  HiddenWidgetsTray,
+  SettingsWidgetFrame,
+  SettingsWidgetManager,
+} from './SettingsWidgetShell';
+import {
+  ArrowLeft, AlertTriangle, Brain, Bug, ChevronDown, ChevronUp, Coins, LayoutGrid, Lightbulb, Moon, Plus, RefreshCw, Sun, Save, Loader2, Check, ExternalLink, PlugZap, CheckCircle2, XCircle,
   Hourglass, ScrollText, Stethoscope, Download, Cpu, Terminal, Sparkles,
 } from 'lucide-react';
 
@@ -657,6 +669,12 @@ export const SettingsScreen: React.FC = () => {
   const setLanguage = useUiStore((s) => s.setLanguage);
   const setTheme = useUiStore((s) => s.setTheme);
   const setView = useUiStore((s) => s.setView);
+  const settingsLayout = useUiStore((s) => s.settingsLayout);
+  const setSettingsWidgetOrder = useUiStore((s) => s.setSettingsWidgetOrder);
+  const setSettingsWidgetHidden = useUiStore((s) => s.setSettingsWidgetHidden);
+  const showAllSettingsWidgets = useUiStore((s) => s.showAllSettingsWidgets);
+  const setSettingsWidgetSize = useUiStore((s) => s.setSettingsWidgetSize);
+  const resetSettingsLayout = useUiStore((s) => s.resetSettingsLayout);
   const { settings, catalog, providers, keys, loaded, error, load, save, pricingChecked, pricingSource } = useSettingsStore();
 
   const [draft, setDraft] = useState<AppSettings | null>(settings);
@@ -678,6 +696,9 @@ export const SettingsScreen: React.FC = () => {
   const [ollamaDetailsOpen, setOllamaDetailsOpen] = useState(false);
   const [estimateOpen, setEstimateOpen] = useState(true);
   const [activeNav, setActiveNav] = useState<'all' | 'keys' | 'models' | 'cost' | 'system'>('all');
+  const [customizing, setCustomizing] = useState(false);
+  const [draggingWidgetId, setDraggingWidgetId] = useState<string | null>(null);
+  const [dragOverWidgetId, setDragOverWidgetId] = useState<string | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
@@ -952,70 +973,67 @@ export const SettingsScreen: React.FC = () => {
     }
   };
 
-  return (
-    <div className="max-w-6xl mx-auto space-y-4 pb-10">
-      {/* Compact Header & Appearance Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-surface border border-line rounded-xl px-4 py-3 shadow-sm">
-        <h1 className="text-xl font-bold tracking-tight text-zinc-50">{t('settings.title')}</h1>
-        <div className="flex flex-wrap items-center gap-3">
-          <Segmented<Language>
-            value={language}
-            onChange={setLanguage}
-            options={[
-              { value: 'he', label: 'עברית' },
-              { value: 'en', label: 'English' },
-            ]}
-          />
-          <Segmented<Theme>
-            value={theme}
-            onChange={setTheme}
-            options={[
-              { value: 'dark', label: <><Moon className="w-3.5 h-3.5" />{t('settings.dark')}</> },
-              { value: 'light', label: <><Sun className="w-3.5 h-3.5" />{t('settings.light')}</> },
-            ]}
-          />
-          <button
-            onClick={() => setView('studio')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sunken hover:bg-zinc-800 border border-line text-xs text-zinc-300 hover:text-zinc-100 cursor-pointer transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
-            <span>{t('settings.back')}</span>
-          </button>
-        </div>
-      </div>
+  const availableWidgetIds = useMemo(() => SETTINGS_WIDGETS.map((w) => w.id), []);
+  const widgetMetaById = useMemo(
+    () => new Map(SETTINGS_WIDGETS.map((w) => [w.id, w])),
+    [],
+  );
+  const orderedWidgets = useMemo(
+    () =>
+      resolveWidgetOrder(availableWidgetIds, settingsLayout.order)
+        .map((id) => widgetMetaById.get(id)!)
+        .filter(Boolean),
+    [availableWidgetIds, settingsLayout.order, widgetMetaById],
+  );
+  const hiddenSet = useMemo(() => new Set(settingsLayout.hidden), [settingsLayout.hidden]);
+  const widgetsForTab = useMemo(
+    () => (activeNav === 'all' ? orderedWidgets : orderedWidgets.filter((w) => w.category === activeNav)),
+    [activeNav, orderedWidgets],
+  );
+  const visibleWidgets = useMemo(
+    () => widgetsForTab.filter((w) => !hiddenSet.has(w.id)),
+    [widgetsForTab, hiddenSet],
+  );
+  const hiddenInView = useMemo(
+    () => widgetsForTab.filter((w) => hiddenSet.has(w.id)),
+    [widgetsForTab, hiddenSet],
+  );
+  const hiddenAllCount = useMemo(
+    () => SETTINGS_WIDGETS.filter((w) => hiddenSet.has(w.id)).length,
+    [hiddenSet],
+  );
+  const layoutCustomized = useMemo(
+    () => isLayoutCustomized(settingsLayout, availableWidgetIds),
+    [settingsLayout, availableWidgetIds],
+  );
+  const visibleWidgetIds = useMemo(() => visibleWidgets.map((w) => w.id), [visibleWidgets]);
 
-      {/* Section Navigation Bar */}
-      <div className="flex flex-wrap items-center gap-1.5" role="tablist" data-testid="settings-section-tabs">
-        {([
-          { id: 'all', label: t('settings.navAll') },
-          { id: 'keys', label: t('settings.navKeys') },
-          { id: 'models', label: t('settings.navModels') },
-          { id: 'cost', label: t('settings.navCost') },
-          { id: 'system', label: t('settings.navSystem') },
-        ] as const).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={activeNav === tab.id}
-            data-testid={`settings-tab-${tab.id}`}
-            onClick={() => setActiveNav(tab.id)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              activeNav === tab.id
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'bg-surface border border-line text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+  const handleMoveStep = (id: string, direction: -1 | 1) => {
+    setSettingsWidgetOrder(
+      stepWidgetInVisibleList(availableWidgetIds, settingsLayout.order, visibleWidgetIds, id, direction),
+    );
+  };
 
-      {/* Row 1: Multi-Provider API Key Vault (auto-collapsed once configured) */}
-      {(activeNav === 'all' || activeNav === 'keys') && <ApiKeySection />}
+  const handleDropWidget = (sourceId: string, targetId: string) => {
+    if (sourceId !== targetId) {
+      setSettingsWidgetOrder(moveWidgetInOrder(availableWidgetIds, settingsLayout.order, sourceId, targetId));
+    }
+    setDraggingWidgetId(null);
+    setDragOverWidgetId(null);
+  };
 
-      {/* Row 2: AI Models per Pipeline Step (3-Column Grid + Optimizer + Action Footer) */}
-      {(activeNav === 'all' || activeNav === 'models') && <section className={card}>
+  const handleDragEndWidget = () => {
+    setDraggingWidgetId(null);
+    setDragOverWidgetId(null);
+  };
+
+  const renderWidgetBody = (id: string): React.ReactNode => {
+    switch (id) {
+      case 'apiKeys':
+        return <ApiKeySection />;
+      case 'aiModels':
+        return (
+          <section className={card}>
         <div className="border-b border-line pb-3 space-y-3">
           <div>
             <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
@@ -1202,11 +1220,11 @@ export const SettingsScreen: React.FC = () => {
             </div>
           </div>
         )}
-      </section>}
-
-      {/* Row 3: 2-Column Bento Grid — Cost-Saver / Local Ollama (left) & Cost Estimator (right) */}
-      {(activeNav === 'all' || activeNav === 'cost') && <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <section className={`${card} lg:col-span-5`}>
+          </section>
+        );
+      case 'costSaver':
+        return (
+          <section className={card}>
           {draft ? (
             <div
               className={`rounded-xl border transition-colors ${
@@ -1393,10 +1411,11 @@ export const SettingsScreen: React.FC = () => {
               </div>
             )}
           </div>
-        </section>
-
-        {/* Cost estimate */}
-        <section className={`${card} lg:col-span-7`}>
+          </section>
+        );
+      case 'costEstimate':
+        return (
+          <section className={card}>
           <div className="flex items-start justify-between gap-3 border-b border-line pb-3">
             <div>
               <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
@@ -1509,27 +1528,23 @@ export const SettingsScreen: React.FC = () => {
               )}
             </>
           )}
-        </section>
-      </div>}
-
-      {(activeNav === 'all' || activeNav === 'models') && <TranslationMemorySection />}
-
-      {(activeNav === 'all' || activeNav === 'system') && <NotificationsSection />}
-
-      {(activeNav === 'all' || activeNav === 'system') && <WatchFoldersSection />}
-
-      {(activeNav === 'all' || activeNav === 'system') && <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <div className="lg:col-span-4"><EditorSection /></div>
-        <div className="lg:col-span-8"><BackupsSection /></div>
-      </div>}
-
-      {/* Row 4: 2-Column Bento Grid — Storage (left) & Diagnostics + Feedback (right) */}
-      {(activeNav === 'all' || activeNav === 'system') && <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        <div className="lg:col-span-8">
-          <StorageSection />
-        </div>
-
-        <section className={`${card} lg:col-span-4 flex flex-col justify-between`}>
+          </section>
+        );
+      case 'translationMemory':
+        return <TranslationMemorySection />;
+      case 'notifications':
+        return <NotificationsSection />;
+      case 'watchFolders':
+        return <WatchFoldersSection />;
+      case 'editor':
+        return <EditorSection />;
+      case 'backups':
+        return <BackupsSection />;
+      case 'storage':
+        return <StorageSection />;
+      case 'diagnostics':
+        return (
+          <section className={`${card} flex flex-col justify-between`}>
           <div className="space-y-4">
             <div className="space-y-3">
               <div className="border-b border-line pb-3">
@@ -1651,8 +1666,174 @@ export const SettingsScreen: React.FC = () => {
               <ExternalLink className="w-3 h-3 opacity-60" />
             </a>
           </div>
-        </section>
-      </div>}
+          </section>
+        );
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto space-y-4 pb-10">
+      {/* Compact Header & Appearance Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-surface border border-line rounded-xl px-4 py-3 shadow-sm">
+        <h1 className="text-xl font-bold tracking-tight text-zinc-50">{t('settings.title')}</h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <Segmented<Language>
+            value={language}
+            onChange={setLanguage}
+            options={[
+              { value: 'he', label: 'עברית' },
+              { value: 'en', label: 'English' },
+            ]}
+          />
+          <Segmented<Theme>
+            value={theme}
+            onChange={setTheme}
+            options={[
+              { value: 'dark', label: <><Moon className="w-3.5 h-3.5" />{t('settings.dark')}</> },
+              { value: 'light', label: <><Sun className="w-3.5 h-3.5" />{t('settings.light')}</> },
+            ]}
+          />
+          <button
+            onClick={() => setView('studio')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sunken hover:bg-zinc-800 border border-line text-xs text-zinc-300 hover:text-zinc-100 cursor-pointer transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+            <span>{t('settings.back')}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Section Navigation Bar + Widget Customization Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" data-testid="settings-section-tabs">
+          {([
+            { id: 'all', label: t('settings.navAll') },
+            { id: 'keys', label: t('settings.navKeys') },
+            { id: 'models', label: t('settings.navModels') },
+            { id: 'cost', label: t('settings.navCost') },
+            { id: 'system', label: t('settings.navSystem') },
+          ] as const).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeNav === tab.id}
+              data-testid={`settings-tab-${tab.id}`}
+              onClick={() => setActiveNav(tab.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                activeNav === tab.id
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'bg-surface border border-line text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {!customizing && hiddenAllCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setCustomizing(true)}
+              data-testid="settings-hidden-count-btn"
+              className="px-2.5 py-1.5 rounded-lg bg-surface hover:bg-zinc-800 border border-line text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer transition-colors"
+            >
+              {t('settings.widgets.hiddenCount', { count: hiddenAllCount })}
+            </button>
+          )}
+          <button
+            type="button"
+            aria-pressed={customizing}
+            onClick={() => setCustomizing((v) => !v)}
+            data-testid="settings-customize-toggle"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+              customizing
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'bg-surface border border-line text-zinc-300 hover:text-zinc-100 hover:border-indigo-500/40'
+            }`}
+          >
+            {customizing ? <Check className="w-3.5 h-3.5" /> : <LayoutGrid className="w-3.5 h-3.5 text-indigo-400" />}
+            <span>{customizing ? t('settings.widgets.done') : t('settings.widgets.customize')}</span>
+          </button>
+        </div>
+      </div>
+
+      {customizing && (
+        <SettingsWidgetManager
+          widgets={orderedWidgets}
+          hiddenIds={hiddenSet}
+          customized={layoutCustomized}
+          onToggleHidden={(id, hide) => setSettingsWidgetHidden(id, hide)}
+          onShowAll={showAllSettingsWidgets}
+          onResetLayout={resetSettingsLayout}
+          onDone={() => setCustomizing(false)}
+        />
+      )}
+
+      {visibleWidgets.length === 0 ? (
+        <div
+          data-testid="settings-widgets-empty"
+          className="bg-surface border border-dashed border-line rounded-xl p-8 text-center space-y-3"
+        >
+          <p className="text-sm font-semibold text-zinc-200">{t('settings.widgets.emptyTitle')}</p>
+          <p className="text-xs text-zinc-400">{t('settings.widgets.emptyHint')}</p>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {!customizing && (
+              <button
+                type="button"
+                onClick={() => setCustomizing(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-zinc-800 border border-line text-xs font-medium text-zinc-200 cursor-pointer transition-colors"
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-indigo-400" />
+                <span>{t('settings.widgets.customize')}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={showAllSettingsWidgets}
+              data-testid="settings-empty-show-all"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white cursor-pointer transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{t('settings.widgets.showAll')}</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start" data-testid="settings-widgets-grid">
+          {visibleWidgets.map((meta, index) => (
+            <SettingsWidgetFrame
+              key={meta.id}
+              meta={meta}
+              customizing={customizing}
+              sizeOverride={settingsLayout.sizes[meta.id]}
+              isFirst={index === 0}
+              isLast={index === visibleWidgets.length - 1}
+              draggingId={draggingWidgetId}
+              dragOverId={dragOverWidgetId}
+              onMoveStep={handleMoveStep}
+              onChangeSize={setSettingsWidgetSize}
+              onHide={(id) => setSettingsWidgetHidden(id, true)}
+              onDragStartWidget={setDraggingWidgetId}
+              onDragOverWidget={setDragOverWidgetId}
+              onDropWidget={handleDropWidget}
+              onDragEndWidget={handleDragEndWidget}
+            >
+              {renderWidgetBody(meta.id)}
+            </SettingsWidgetFrame>
+          ))}
+        </div>
+      )}
+
+      {!customizing && hiddenInView.length > 0 && (
+        <HiddenWidgetsTray
+          hiddenWidgets={hiddenInView}
+          onRestore={(id) => setSettingsWidgetHidden(id, false)}
+        />
+      )}
     </div>
   );
 };
