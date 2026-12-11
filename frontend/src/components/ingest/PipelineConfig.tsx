@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { LanguageChips } from './LanguageChips';
-import type { OnscreenPosition, TranscriptionProvider } from '../../types';
+import type { OcrSourceMode, OnscreenPosition, PgsOcrMode, TranscriptionProvider } from '../../types';
 import { api } from '../../services/api';
 import { useJobStore } from '../../store/useJobStore';
 import { useUiStore } from '../../store/useUiStore';
@@ -118,6 +118,18 @@ export const PipelineConfig: React.FC = () => {
   const forcedTrack = (probeResult?.subtitle_streams || []).find(
     (s) => s.text_based && (s.forced || /forced|signs/i.test(s.title || ''))
   );
+  const pgsTracks = (probeResult?.subtitle_streams || []).filter(
+    (s) => s.is_pgs || s.codec_name === 'hdmv_pgs_subtitle'
+  );
+  const hasPgsSubtitles = Boolean(probeResult?.has_pgs_subtitles || pgsTracks.length > 0);
+  const effectiveOcrSource: 'pgs' | 'video_frames' = hasPgsSubtitles
+    ? pipelineConfig.ocr_source_mode === 'video_frames'
+      ? 'video_frames'
+      : 'pgs'
+    : 'video_frames';
+  const selectedPgsTrackIndex =
+    pipelineConfig.selected_pgs_stream ?? pgsTracks[0]?.subtitle_index ?? pgsTracks[0]?.index ?? null;
+  const pgsOcrMode: PgsOcrMode = pipelineConfig.pgs_ocr_mode ?? 'vision_batch';
   // Embedded text-based full dialogue subtitle tracks that can be extracted directly
   const dialogueTracks = (probeResult?.subtitle_streams || []).filter(
     (s) => s.text_based && !s.forced && !/forced|signs|commentary|director/i.test(s.title || '')
@@ -912,19 +924,182 @@ export const PipelineConfig: React.FC = () => {
           title={syncing ? t('config.syncOnscreenTitle') : t('config.onscreenTitle')}
           description={syncing ? t('config.syncOnscreenDescription') : t('config.onscreenDescription')}
           checked={pipelineConfig.detect_onscreen_text}
-          onChange={(v) => updatePipelineConfig({ detect_onscreen_text: v })}
+          testId="detect-onscreen-toggle"
+          onChange={(v) =>
+            updatePipelineConfig({
+              detect_onscreen_text: v,
+              ...(v && hasPgsSubtitles && pipelineConfig.ocr_source_mode !== 'video_frames'
+                ? {
+                    ocr_source_mode: 'pgs' as OcrSourceMode,
+                    selected_pgs_stream: selectedPgsTrackIndex,
+                  }
+                : {}),
+            })
+          }
           note={
-            pipelineConfig.detect_onscreen_text &&
-            (forcedTrack ? (
-              <span className="text-emerald-400">
-                {t('config.forcedFound', { name: forcedTrack.title || forcedTrack.language || `#${forcedTrack.index}` })}
+            hasPgsSubtitles && !pipelineConfig.detect_onscreen_text ? (
+              <span className="text-cyan-300" data-testid="pgs-detected-badge">
+                {t('config.pgsDetectedNote')}
               </span>
-            ) : !isVisionReady ? (
-              <span className="text-amber-300">{t('config.onscreenNeedsKey')}</span>
-            ) : null)
+            ) : pipelineConfig.detect_onscreen_text ? (
+              forcedTrack && effectiveOcrSource !== 'pgs' ? (
+                <span className="text-emerald-400">
+                  {t('config.forcedFound', { name: forcedTrack.title || forcedTrack.language || `#${forcedTrack.index}` })}
+                </span>
+              ) : effectiveOcrSource === 'pgs' ? (
+                pgsOcrMode === 'vision_batch' && !isVisionReady ? (
+                  <span className="text-amber-300">{t('config.onscreenNeedsKey')}</span>
+                ) : (
+                  <span className="text-cyan-300" data-testid="pgs-detected-badge">
+                    {t('config.pgsDetectedNote')}
+                  </span>
+                )
+              ) : !isVisionReady ? (
+                <span className="text-amber-300">{t('config.onscreenNeedsKey')}</span>
+              ) : (
+                <span className="text-zinc-400" data-testid="no-pgs-fallback-note">
+                  {t('config.noPgsFallbackNote')}
+                </span>
+              )
+            ) : null
           }
         >
-          {pipelineConfig.detect_onscreen_text && !forcedTrack && (
+          {pipelineConfig.detect_onscreen_text && hasPgsSubtitles && (
+            <div className="mt-3 pt-3 border-t border-indigo-500/20 space-y-2.5 text-xs">
+              <div>
+                <span className="block text-zinc-300 font-medium mb-1.5">{t('config.ocrSourceLabel')}</span>
+                <div
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-1.5"
+                  role="radiogroup"
+                  data-testid="ocr-source-mode-toggle"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={effectiveOcrSource === 'pgs'}
+                    data-testid="ocr-source-pgs-btn"
+                    onClick={() =>
+                      updatePipelineConfig({
+                        ocr_source_mode: 'pgs',
+                        selected_pgs_stream: selectedPgsTrackIndex,
+                      })
+                    }
+                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium text-start transition-colors cursor-pointer ${
+                      effectiveOcrSource === 'pgs'
+                        ? 'bg-cyan-500/20 border-cyan-500/60 text-cyan-200'
+                        : 'bg-surface border-line text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {t('config.ocrSourcePgs')}
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={effectiveOcrSource === 'video_frames'}
+                    data-testid="ocr-source-video-btn"
+                    onClick={() => updatePipelineConfig({ ocr_source_mode: 'video_frames' })}
+                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium text-start transition-colors cursor-pointer ${
+                      effectiveOcrSource === 'video_frames'
+                        ? 'bg-indigo-600/20 border-indigo-500/60 text-indigo-200'
+                        : 'bg-surface border-line text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {t('config.ocrSourceVideoFallback')}
+                  </button>
+                </div>
+              </div>
+
+              {effectiveOcrSource === 'pgs' && (
+                <div className="space-y-2.5 pt-1">
+                  <div>
+                    <label htmlFor="pgs-track-select" className="block text-zinc-400 mb-1 font-medium">
+                      {t('config.pgsTrackLabel')}
+                    </label>
+                    <select
+                      id="pgs-track-select"
+                      data-testid="pgs-track-select"
+                      value={selectedPgsTrackIndex != null ? String(selectedPgsTrackIndex) : ''}
+                      onChange={(e) =>
+                        updatePipelineConfig({
+                          selected_pgs_stream: e.target.value ? Number(e.target.value) : null,
+                        })
+                      }
+                      className={selectClass}
+                    >
+                      {pgsTracks.map((tr) => {
+                        const subIdx = tr.subtitle_index ?? tr.index;
+                        const isForced = Boolean(
+                          tr.is_forced || tr.forced || /forced|signs/i.test(tr.title || '')
+                        );
+                        const langLabel = tr.language ? tr.language.toUpperCase() : 'UND';
+                        return (
+                          <option key={subIdx} value={String(subIdx)}>
+                            #{subIdx} {tr.title || langLabel} ({langLabel})
+                            {isForced ? ` [${t('config.pgsForcedBadge')}]` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      data-testid="pgs-forced-only-checkbox"
+                      checked={Boolean(pipelineConfig.pgs_forced_only)}
+                      onChange={(e) => updatePipelineConfig({ pgs_forced_only: e.target.checked })}
+                      className="mt-0.5 rounded border-zinc-700 text-cyan-500 focus:ring-cyan-400 bg-zinc-800 cursor-pointer"
+                    />
+                    <span className="space-y-0.5">
+                      <span className="text-zinc-200 font-medium block">{t('config.pgsForcedOnlyTitle')}</span>
+                      <span className="text-zinc-400 text-[11px] leading-relaxed block">
+                        {t('config.pgsForcedOnlyDesc')}
+                      </span>
+                    </span>
+                  </label>
+
+                  <div>
+                    <label htmlFor="pgs-ocr-mode-select" className="block text-zinc-400 mb-1 font-medium">
+                      {t('config.pgsEngineLabel')}
+                    </label>
+                    <select
+                      id="pgs-ocr-mode-select"
+                      data-testid="pgs-ocr-mode-select"
+                      value={pgsOcrMode}
+                      onChange={(e) => updatePipelineConfig({ pgs_ocr_mode: e.target.value as PgsOcrMode })}
+                      className={selectClass}
+                    >
+                      <option value="vision_batch">{t('config.pgsEngineVisionBatch')}</option>
+                      <option value="local" disabled={systemInfo?.pgs_local_ocr_available === false}>
+                        {t('config.pgsEngineLocal')}
+                      </option>
+                    </select>
+                    {pgsOcrMode === 'vision_batch' && appSettings?.vision && (
+                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                        <span className="truncate">
+                          {t('config.pgsVisionProviderSummary', {
+                            provider: appSettings.vision.provider || activeVisionProvider,
+                            model: modelLabel(catalog, appSettings.vision.model),
+                          })}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setView('settings')}
+                          className="text-indigo-400 hover:text-indigo-300 underline cursor-pointer whitespace-nowrap"
+                        >
+                          {t('config.changeInSettings')}
+                        </button>
+                      </div>
+                    )}
+                    {pgsOcrMode === 'local' && systemInfo?.pgs_local_ocr_available === false && (
+                      <p className="mt-1 text-[11px] text-amber-300">{t('config.pgsEngineLocalUnavailable')}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {pipelineConfig.detect_onscreen_text && !forcedTrack && effectiveOcrSource === 'video_frames' && (
             <div className="mt-3 pt-3 border-t border-indigo-500/20 space-y-2 text-xs">
               <div className="flex items-center justify-between text-zinc-300 font-medium">
                 <span>{t('config.onscreenSensitivityLabel')}</span>

@@ -12,7 +12,7 @@ import {
 import { useJobStore } from '../../store/useJobStore';
 import { useT } from '../../i18n';
 import type { MessageKey } from '../../i18n';
-import type { AudioProcessingMode, RerunStageName, TranscriptionProvider } from '../../types';
+import type { AudioProcessingMode, OcrSourceMode, PgsOcrMode, RerunStageName, TranscriptionProvider } from '../../types';
 
 function formatClock(sec: number): string {
   const safe = Math.max(0, sec);
@@ -88,10 +88,23 @@ export const RerunStageDialog: React.FC = () => {
   const [startInput, setStartInput] = useState<string>('00:00');
   const [endInput, setEndInput] = useState<string>('00:30');
 
+  const pgsTracks = useMemo(
+    () =>
+      (activeJob?.subtitle_streams || []).filter(
+        (s) => s.is_pgs || s.codec_name === 'hdmv_pgs_subtitle'
+      ),
+    [activeJob?.subtitle_streams]
+  );
+  const hasPgsSubtitles = Boolean(activeJob?.has_pgs_subtitles || pgsTracks.length > 0);
+
   // Stage-specific states
   const [sensitivity, setSensitivity] = useState<number>(2);
   const [scanBurned, setScanBurned] = useState<boolean>(false);
   const [forceVision, setForceVision] = useState<boolean>(true);
+  const [ocrSourceMode, setOcrSourceMode] = useState<OcrSourceMode>('auto');
+  const [selectedPgsStream, setSelectedPgsStream] = useState<number | null>(null);
+  const [pgsForcedOnly, setPgsForcedOnly] = useState<boolean>(false);
+  const [pgsOcrMode, setPgsOcrMode] = useState<PgsOcrMode>('vision_batch');
   const [autoTranslate, setAutoTranslate] = useState<boolean>(true);
 
   const [provider, setProvider] = useState<TranscriptionProvider>('faster_whisper');
@@ -123,6 +136,18 @@ export const RerunStageDialog: React.FC = () => {
     setSensitivity(activeJob.onscreen_sensitivity ?? 2);
     setScanBurned(false);
     setForceVision(true);
+    setOcrSourceMode(
+      hasPgsSubtitles
+        ? activeJob.ocr_source_mode === 'video_frames'
+          ? 'video_frames'
+          : 'pgs'
+        : 'auto'
+    );
+    setSelectedPgsStream(
+      activeJob.selected_pgs_stream ?? pgsTracks[0]?.subtitle_index ?? pgsTracks[0]?.index ?? null
+    );
+    setPgsForcedOnly(Boolean(activeJob.pgs_forced_only));
+    setPgsOcrMode((activeJob.pgs_ocr_mode as PgsOcrMode) || 'vision_batch');
     setAutoTranslate(hasTranslations);
     setProvider(activeJob.transcription_provider || 'faster_whisper');
     setWhisperModel(activeJob.whisper_model || systemInfo?.whisper_default_model || 'medium');
@@ -185,7 +210,15 @@ export const RerunStageDialog: React.FC = () => {
         ? {
             onscreen_sensitivity: sensitivity,
             scan_burned_subtitles: scanBurned,
-            force_vision: forceVision,
+            force_vision: ocrSourceMode === 'pgs' ? false : forceVision,
+            ...(hasPgsSubtitles
+              ? {
+                  ocr_source_mode: ocrSourceMode,
+                  selected_pgs_stream: selectedPgsStream,
+                  pgs_forced_only: pgsForcedOnly,
+                  pgs_ocr_mode: pgsOcrMode,
+                }
+              : {}),
             auto_translate: autoTranslate,
           }
         : {}),
@@ -374,54 +407,147 @@ export const RerunStageDialog: React.FC = () => {
           {/* Stage-specific options */}
           {stage === 'SCANNING_ONSCREEN' && (
             <div className="space-y-3 p-3 rounded-xl bg-sunken/40 border border-line">
-              <div>
-                <label className="block font-medium text-zinc-200 mb-1.5">
-                  {t('config.onscreenSensitivityLabel')}
-                </label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[
-                    { val: 1, label: t('config.onscreenSensitivityStrict') },
-                    { val: 2, label: t('config.onscreenSensitivityBalanced') },
-                    { val: 3, label: t('config.onscreenSensitivityBroad') },
-                  ].map((opt) => (
+              {hasPgsSubtitles ? (
+                <div className="space-y-2.5 pb-2 border-b border-line/60">
+                  <span className="block font-medium text-zinc-200">{t('config.ocrSourceLabel')}</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5" role="radiogroup">
                     <button
-                      key={opt.val}
                       type="button"
-                      onClick={() => setSensitivity(opt.val)}
-                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] transition-colors cursor-pointer ${
-                        sensitivity === opt.val
-                          ? 'bg-indigo-600/20 border-indigo-500/50 text-indigo-200 font-medium'
+                      role="radio"
+                      aria-checked={ocrSourceMode !== 'video_frames'}
+                      onClick={() => setOcrSourceMode('pgs')}
+                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium text-start transition-colors cursor-pointer ${
+                        ocrSourceMode !== 'video_frames'
+                          ? 'bg-cyan-500/20 border-cyan-500/60 text-cyan-200'
                           : 'bg-surface border-line text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      {opt.label}
+                      {t('config.ocrSourcePgs')}
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={ocrSourceMode === 'video_frames'}
+                      onClick={() => setOcrSourceMode('video_frames')}
+                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium text-start transition-colors cursor-pointer ${
+                        ocrSourceMode === 'video_frames'
+                          ? 'bg-indigo-600/20 border-indigo-500/60 text-indigo-200'
+                          : 'bg-surface border-line text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {t('config.ocrSourceVideoFallback')}
+                    </button>
+                  </div>
+                  {ocrSourceMode !== 'video_frames' && (
+                    <div className="space-y-2 pt-1">
+                      <div>
+                        <label className="block text-[11px] text-zinc-400 mb-1">
+                          {t('config.pgsTrackLabel')}
+                        </label>
+                        <select
+                          value={selectedPgsStream != null ? String(selectedPgsStream) : ''}
+                          onChange={(e) =>
+                            setSelectedPgsStream(e.target.value ? Number(e.target.value) : null)
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-zinc-100"
+                        >
+                          {pgsTracks.map((tr) => {
+                            const subIdx = tr.subtitle_index ?? tr.index;
+                            const isForced = Boolean(
+                              tr.is_forced || tr.forced || /forced|signs/i.test(tr.title || '')
+                            );
+                            const langLabel = tr.language ? tr.language.toUpperCase() : 'UND';
+                            return (
+                              <option key={subIdx} value={String(subIdx)}>
+                                #{subIdx} {tr.title || langLabel} ({langLabel})
+                                {isForced ? ` [${t('config.pgsForcedBadge')}]` : ''}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+                      <label className="flex items-center gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={pgsForcedOnly}
+                          onChange={(e) => setPgsForcedOnly(e.target.checked)}
+                          className="rounded border-zinc-600 bg-surface text-cyan-500"
+                        />
+                        <span className="text-zinc-200">{t('config.pgsForcedOnlyTitle')}</span>
+                      </label>
+                      <div>
+                        <label className="block text-[11px] text-zinc-400 mb-1">
+                          {t('config.pgsEngineLabel')}
+                        </label>
+                        <select
+                          value={pgsOcrMode}
+                          onChange={(e) => setPgsOcrMode(e.target.value as PgsOcrMode)}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-zinc-100"
+                        >
+                          <option value="vision_batch">{t('config.pgsEngineVisionBatch')}</option>
+                          <option value="local" disabled={systemInfo?.pgs_local_ocr_available === false}>
+                            {t('config.pgsEngineLocal')}
+                          </option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
+              ) : (
+                <p className="text-[11px] text-zinc-400">{t('config.noPgsFallbackNote')}</p>
+              )}
+              {(!hasPgsSubtitles || ocrSourceMode === 'video_frames') && (
+                <>
+                  <div>
+                    <label className="block font-medium text-zinc-200 mb-1.5">
+                      {t('config.onscreenSensitivityLabel')}
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[
+                        { val: 1, label: t('config.onscreenSensitivityStrict') },
+                        { val: 2, label: t('config.onscreenSensitivityBalanced') },
+                        { val: 3, label: t('config.onscreenSensitivityBroad') },
+                      ].map((opt) => (
+                        <button
+                          key={opt.val}
+                          type="button"
+                          onClick={() => setSensitivity(opt.val)}
+                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] transition-colors cursor-pointer ${
+                            sensitivity === opt.val
+                              ? 'bg-indigo-600/20 border-indigo-500/50 text-indigo-200 font-medium'
+                              : 'bg-surface border-line text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-              <label className="flex items-start gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={scanBurned}
-                  onChange={(e) => setScanBurned(e.target.checked)}
-                  className="mt-0.5 rounded border-zinc-600 bg-surface text-indigo-500"
-                />
-                <div>
-                  <div className="font-medium text-zinc-200">{t('rerunStage.scanBurnedTitle')}</div>
-                  <div className="text-[11px] text-zinc-400">{t('rerunStage.scanBurnedDesc')}</div>
-                </div>
-              </label>
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={scanBurned}
+                      onChange={(e) => setScanBurned(e.target.checked)}
+                      className="mt-0.5 rounded border-zinc-600 bg-surface text-indigo-500"
+                    />
+                    <div>
+                      <div className="font-medium text-zinc-200">{t('rerunStage.scanBurnedTitle')}</div>
+                      <div className="text-[11px] text-zinc-400">{t('rerunStage.scanBurnedDesc')}</div>
+                    </div>
+                  </label>
 
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={forceVision}
-                  onChange={(e) => setForceVision(e.target.checked)}
-                  className="rounded border-zinc-600 bg-surface text-indigo-500"
-                />
-                <span className="text-zinc-200">{t('rerunStage.forceVisionTitle')}</span>
-              </label>
+                  <label className="flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={forceVision}
+                      onChange={(e) => setForceVision(e.target.checked)}
+                      className="rounded border-zinc-600 bg-surface text-indigo-500"
+                    />
+                    <span className="text-zinc-200">{t('rerunStage.forceVisionTitle')}</span>
+                  </label>
+                </>
+              )}
 
               {hasTranslations && (
                 <label className="flex items-center gap-2.5 cursor-pointer">

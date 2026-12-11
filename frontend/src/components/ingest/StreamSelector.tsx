@@ -9,6 +9,9 @@ export const StreamSelector: React.FC = () => {
   const selectedStream = useJobStore((s) => s.pipelineConfig.selected_audio_stream);
   const useEmbeddedSubtitles = useJobStore((s) => s.pipelineConfig.use_embedded_subtitles !== false);
   const selectedSubtitleStream = useJobStore((s) => s.pipelineConfig.selected_subtitle_stream);
+  const detectOnscreenText = useJobStore((s) => s.pipelineConfig.detect_onscreen_text);
+  const ocrSourceMode = useJobStore((s) => s.pipelineConfig.ocr_source_mode);
+  const selectedPgsStream = useJobStore((s) => s.pipelineConfig.selected_pgs_stream);
   const updatePipelineConfig = useJobStore((s) => s.updatePipelineConfig);
   const t = useT();
 
@@ -137,7 +140,9 @@ export const StreamSelector: React.FC = () => {
           </div>
           <div className="flex flex-wrap gap-2">
             {subtitleStreams.map((s) => {
-              const forced = s.forced || /forced|signs/i.test(s.title || '');
+              const forced = s.forced || s.is_forced || /forced|signs/i.test(s.title || '');
+              const isPgs = Boolean(s.is_pgs || s.codec_name === 'hdmv_pgs_subtitle');
+              const subIdx = s.subtitle_index ?? s.index;
               const fullDialogue = s.text_based && !forced && !/commentary|director/i.test(s.title || '');
               const isSelectedTrack =
                 useEmbeddedSubtitles &&
@@ -147,12 +152,27 @@ export const StreamSelector: React.FC = () => {
                     subtitleStreams.find(
                       (x) => x.text_based && !x.forced && !/forced|signs|commentary|director/i.test(x.title || '')
                     )?.index === s.index));
+              const isSelectedPgs =
+                isPgs &&
+                detectOnscreenText &&
+                ocrSourceMode !== 'video_frames' &&
+                (selectedPgsStream === subIdx ||
+                  (selectedPgsStream == null &&
+                    subtitleStreams.find((x) => x.is_pgs || x.codec_name === 'hdmv_pgs_subtitle')?.index === s.index));
               return (
                 <button
                   type="button"
                   key={s.index}
-                  disabled={!s.text_based || forced}
+                  disabled={(!s.text_based || forced) && !isPgs}
                   onClick={() => {
+                    if (isPgs) {
+                      updatePipelineConfig({
+                        detect_onscreen_text: true,
+                        ocr_source_mode: 'pgs',
+                        selected_pgs_stream: subIdx,
+                      });
+                      return;
+                    }
                     if (fullDialogue) {
                       updatePipelineConfig({
                         use_embedded_subtitles: true,
@@ -161,7 +181,11 @@ export const StreamSelector: React.FC = () => {
                     }
                   }}
                   className={`text-[11px] px-2.5 py-1 rounded-md border flex items-center gap-1 transition-all ${
-                    forced
+                    isSelectedPgs
+                      ? 'bg-cyan-500/20 border-cyan-500/60 text-cyan-200 ring-1 ring-cyan-500/40 cursor-pointer'
+                      : isPgs
+                      ? 'bg-cyan-500/10 border-cyan-500/30 hover:border-cyan-500/50 text-cyan-300 cursor-pointer'
+                      : forced
                       ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300 cursor-default'
                       : isSelectedTrack
                       ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-200 ring-1 ring-emerald-500/40 cursor-pointer'
@@ -169,7 +193,7 @@ export const StreamSelector: React.FC = () => {
                       ? 'bg-sunken border-line hover:border-emerald-500/40 text-zinc-300 cursor-pointer'
                       : 'bg-sunken border-line text-zinc-400 cursor-default'
                   }`}
-                  title={s.text_based ? t('streams.textSubs') : t('streams.imageSubs')}
+                  title={isPgs ? t('streams.pgsOcrSubs') : s.text_based ? t('streams.textSubs') : t('streams.imageSubs')}
                 >
                   <span>
                     #{s.index} {s.title || s.language?.toUpperCase() || t('streams.subtitles')}
@@ -180,7 +204,7 @@ export const StreamSelector: React.FC = () => {
                   </span>
                   {forced && <strong className="ms-1">{t('streams.forced')}</strong>}
                   {!s.text_based && <span className="ms-1 opacity-70">{t('streams.image')}</span>}
-                  {isSelectedTrack && <Check className="w-3 h-3 text-emerald-400 ms-0.5" />}
+                  {(isSelectedTrack || isSelectedPgs) && <Check className="w-3 h-3 text-emerald-400 ms-0.5" />}
                 </button>
               );
             })}

@@ -30,7 +30,7 @@ SubBuild Studio is meant for video you have the right to work on: videos you mad
    - **Unified Ingest Dropzone & Path Input:** Drag & drop a video file directly onto the studio, click to browse, or paste a local path in one unified view.
    - **Recommended — Use the Desktop App Window (`run.bat` / `./run.sh --window`):** In the desktop window (Edge WebView2 / `pywebview`), dragging & dropping a video or clicking to browse resolves the file's **direct local path** on disk (`CoreWebView2File.Path` / native file dialog) without uploading or copying a single byte to temp, and preserves the video's folder for **Save next to video**.
    - Right-click the path field for a one-item **Paste** menu (also works in the desktop window, where it reads the clipboard through the app).
-   - Discovers all video, audio, and embedded subtitle tracks via `ffprobe` and lets you select the exact audio or text-based dialogue subtitle stream to use.
+   - Discovers all video, audio, and embedded subtitle tracks via `ffprobe` (both text-based subtitle streams and embedded Blu-ray PGS `hdmv_pgs_subtitle` bitmap tracks with `has_pgs_subtitles`, `stream_index`, `subtitle_index`, `is_default`, `is_forced`, and `is_pgs` metadata), displaying `[PGS]` and `[Forced]` badges in `StreamSelector` and routing PGS bitmap tracks directly to the PGS OCR engine rather than raw text extraction.
    - **Use Embedded Subtitles Toggle (`use_embedded_subtitles`):** When the video has an embedded text-based dialogue track (e.g., SRT/ASS/WebVTT inside an MKV), SubBuild extracts it directly for instant, studio-accurate timing without waiting for full Whisper transcription — or you can switch it off to force fresh Whisper transcription from the audio.
    - **Supplement with Whisper (`supplement_with_whisper`):** Optionally run Whisper alongside embedded or synced subtitles (`pipeline/missing_speech.py`) to detect and recover spoken lines missing from the subtitle track (such as unsubtitled radio chatter, background remarks, or foreign phrases) without duplicating existing lines.
    - **Smart Workflow Presets (`GenrePresets`) & Section Filter Tabs:** One-click preset selector at the top of the configuration panel (`▶️ YouTube / Long-form`, `🎙️ Podcast / Interview`, `📱 Reels / TikTok / Shorts`, `🎓 Courses & Tutorials`, `🔬 Documentary & Explainer`, `🇮🇱 Hebrew Audio (HE → HE)`) that automatically configures the Whisper model (including `ivrit-ai/whisper-large-v3-turbo-ct2` for Hebrew), Smart Audio Map, Voice ID diarization, OCR sensitivity, and translation settings for that workflow, with live active-preset detection, a `Custom` badge when tweaked manually, and quick section tabs (`All Sections`, `Transcription & Audio`, `Translation & Cost`).
@@ -79,7 +79,9 @@ SubBuild Studio is meant for video you have the right to work on: videos you mad
    - Whisper runs with a permissive VAD, relaxed `no_speech`/`log_prob` thresholds and a tactical vocabulary prompt (`initial_prompt` + `hotwords`).
    - Radio-procedure lines ("Copy that, over.", "Do you copy?", "…come in.") are tagged `COMMS` and translated with authentic IDF radio phrasing ("רות", "עבור").
 
-7. **📺 On-Screen Text, Sensitivity Levels, GPU Frame Sampling & Live Positioning:**
+7. **📺 On-Screen Text, Embedded Blu-ray PGS (`.sup`) OCR, Sensitivity Levels, GPU Frame Sampling & Live Positioning:**
+   - **Embedded Blu-ray PGS (`.sup`) Bitmap Subtitle OCR (`ocr_source_mode: "auto" | "pgs" | "video_frames"`, `pipeline/pgs_parser.py`, `pgs_preprocess.py`, `pgs_ocr.py`):** When `has_pgs_subtitles` is true (`codec_name == "hdmv_pgs_subtitle"`), the OCR panel defaults to **Embedded PGS Subtitle OCR** with a PGS track selector (language, title, `[Forced]` badge), a **"Forced subtitles only"** filter (`pgs_forced_only`), and an engine toggle (`pgs_ocr_mode: "vision_batch" | "local"`). Extracts `.sup` cleanly via `ffmpeg -c:s copy`, decodes PDS BT.709 YCbCr palettes and single/fragmented RLE ODS bitmaps (including multi-object top+bottom frames and `0x40` forced composition flags) in pure Python, composites RGBA bitmaps onto padded dark backgrounds, deduplicates consecutive fade-in/fade-out bitmaps (keeping peak opacity and merging `< 200ms` post-OCR duplicates), and runs **AI Vision Contact-Sheet Batching** (~22 cues per vertical numbered sheet `[001]`, `[002]`, ... across Google Gemini, OpenAI, Anthropic, or Ollama Vision with recursive split-in-half alignment retry so zero timestamps are lost) or an optional local OCR backend (`RapidOCR` / `tesseract` when available via `pgs_local_ocr_available`).
+   - **Automatic & Manual Video-Frame OCR Fallback:** Users can switch to **On-screen / Burned-in Video OCR (Fallback)** even when PGS tracks exist, while videos without PGS tracks seamlessly default to the GPU-accelerated video-frame OCR pipeline with zero extra clicks (displaying a subtle status note). Full-track non-forced PGS OCR feeds dialogue cues directly when Whisper didn't produce primary dialogue, while forced PGS tracks merge as `[ON_SCREEN]` cues.
    - Uses an embedded forced/"signs" text subtitle track when the file has one.
    - Otherwise samples video frames in the background while Whisper transcribes. Sampling is GPU-accelerated (`-hwaccel auto` via NVDEC/D3D11VA) and demuxes only keyframes (`-discard nokey`) on long videos, completing 36-minute 1440p 60fps AV1/HEVC scans in ~29 seconds instead of 20+ minutes on CPU.
    - **3-Level On-Screen Sensitivity (`onscreen_sensitivity`):** Choose between **1 — Strict (Titles Only)** (major location/time cards, ~3s intervals, max 360 frames), **2 — Balanced** (narrative signs, chyrons, and important on-screen text, ~2s intervals, max 660 frames), or **3 — Broad / Maximum** (dense sampling every 1s up to 1,200 frames + scene cuts to catch brief text messages, handwritten notes, documents, and HUD details).
@@ -231,6 +233,7 @@ SubBuild Studio/
 │   │   │   ├── waveform.py     # Cached 50 peaks/s audio amplitude extraction for WaveformTimeline
 │   │   │   ├── segmentation.py, timeline_merge.py    # Refine: Whisper words -> subtitles; COMMS/on-screen/foreign merge
 │   │   │   ├── embedded_tracks.py   # Forced / dialogue subtitle tracks inside the video
+│   │   │   ├── pgs_parser.py, pgs_preprocess.py, pgs_ocr.py   # Embedded Blu-ray PGS (.sup) parser, fade deduplication & Vision contact-sheet / local OCR
 │   │   │   ├── frame_sampling.py, onscreen_vision.py, onscreen_merge.py   # On-screen text: frames -> Vision AI -> segments
 │   │   │   ├── sync_align.py   # Sync: offset / frame rate / cuts (correlation + dynamic programming)
 │   │   │   ├── sync_text.py    # Sync: line-to-speech anchors (local word matching, AI)
@@ -267,7 +270,8 @@ SubBuild Studio/
 ├── qa-automation-java/         # Java 21 + JUnit 5 + Selenium 4 POM + RestAssured black-box E2E & API suite
 ├── Jenkinsfile                 # Parameterized Jenkins CI/CD pipeline (Pytest + Frontend Build + Java E2E/Regression)
 ├── docs/
-│   └── QA_TEST_PLAN.md         # Multi-layer QA architecture, test pyramid & execution guide
+│   ├── QA_TEST_PLAN.md             # Multi-layer QA architecture, test pyramid & execution guide
+│   └── QA_TEST_SPECIFICATION_HE.md # Hebrew per-topic STP/STD coverage specification
 └── storage/                    # Created at runtime, git-ignored
     ├── subbuild.db             # Projects and subtitles (SQLite)
     ├── settings.json           # Choices from the Settings screen
@@ -289,9 +293,9 @@ Interactive docs are at `http://localhost:8000/docs` while the server runs.
 
 | Area | Endpoints |
 |---|---|
-| System | `GET /api/system/info` (version, update status, hardware/VRAM, provider summaries, models), `GET /api/system/update/status`, `POST /api/system/update/check`, `POST /api/system/update/apply`, `GET /api/system/log` (server log), `GET /api/system/diagnostics` (scrubbed details for a problem report) |
-| Media | `POST /api/media/probe-path`, `POST /api/media/upload`, `GET /api/media/upload/existing`, `GET /api/media/stream/{job_id}` (Range), `POST /api/media/parse-subtitles` (read a subtitle file to sync) |
-| Jobs | `POST/GET /api/jobs` (with `sync_cues` = a sync job, `extra_target_languages` = translated copies when it ends), `GET/DELETE /api/jobs/{id}`, `DELETE /api/jobs` (clear all), `POST /api/jobs/bulk-delete`, `GET /api/jobs/{id}/waveform`, `PATCH /api/jobs/{id}/settings` (live onscreen position), `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/translate`, `POST /api/jobs/{id}/translate-copies` (more languages), `POST /api/jobs/{id}/relink` (link the video on this computer) |
+| System | `GET /api/system/info` (version, update status, hardware/VRAM, provider summaries, models, `pgs_local_ocr_available`), `GET /api/system/update/status`, `POST /api/system/update/check`, `POST /api/system/update/apply`, `GET /api/system/log` (server log), `GET /api/system/diagnostics` (scrubbed details for a problem report) |
+| Media | `POST /api/media/probe-path` (incl. `has_pgs_subtitles` & `subtitle_streams`), `POST /api/media/upload`, `GET /api/media/upload/existing`, `GET /api/media/stream/{job_id}` (Range), `POST /api/media/parse-subtitles` (read a subtitle file to sync) |
+| Jobs | `POST/GET /api/jobs` (with `sync_cues` = a sync job, `extra_target_languages` = translated copies when it ends), `GET/DELETE /api/jobs/{id}`, `DELETE /api/jobs` (clear all), `POST /api/jobs/bulk-delete`, `GET /api/jobs/{id}/waveform`, `PATCH /api/jobs/{id}/settings` (live onscreen position), `POST /api/jobs/{id}/rerun-stage` (re-run a stage / PGS or video-frame OCR options), `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/translate`, `POST /api/jobs/{id}/translate-copies` (more languages), `POST /api/jobs/{id}/relink` (link the video on this computer) |
 | Editing | `POST /api/jobs/{id}/segments` (add a line), `DELETE /api/jobs/{id}/segments/{segment_id}` (delete a line), `DELETE /api/jobs/{id}/segments` (bulk delete lines), `PATCH /api/jobs/{id}/segments/{segment_id}`, `PATCH /api/jobs/{id}/segments` (bulk), `POST /api/jobs/{id}/segments/move`, `POST /api/jobs/{id}/retime` |
 | History | `GET /api/jobs/{id}/history`, `POST /api/jobs/{id}/history/undo`, `POST /api/jobs/{id}/history/redo`, `POST /api/jobs/{id}/history/{entry_id}/restore` |
 | Translation & Speakers | `PUT /api/jobs/{id}/glossary`, `POST /api/jobs/{id}/diarize`, `POST /api/jobs/{id}/match-speakers`, `PUT /api/jobs/{id}/speakers`, `POST /api/jobs/{id}/speakers/merge`, `POST /api/jobs/{id}/detect-speakers`, `GET /api/jobs/{id}/qa`, `GET /api/glossary-profiles` |
@@ -509,39 +513,39 @@ SubBuild Studio uses a **Multi-Layer Hybrid Test Pyramid** combining fast in-pro
 flowchart TD
     E2E["Black-Box UI E2E — Java 21 + Selenium 4 POM (+sidebarFilterActiveChipsAndPlayerControls)"]
     BAPI["Black-Box API & Security — Java 21 + RestAssured (+bulkExportZipAndBundleSecurityContract)"]
-    FE["Frontend UI & Store — Vitest + RTL (144 tests / 27 specs) + oxlint + tsc"]
-    PIPE["Backend API, Pipeline & Security — Pytest (528 tests: 207 API + 236 Pipeline + 85 Security)"]
-    UNIT["Pure Unit & Domain Rules — Pytest (389 tests)"]
+    FE["Frontend UI & Store — Vitest + RTL (156 tests / 29 specs) + oxlint + tsc"]
+    PIPE["Backend API, Pipeline & Security — Pytest (536 tests: 215 API + 236 Pipeline + 85 Security)"]
+    UNIT["Pure Unit & Domain Rules — Pytest (403 tests)"]
     E2E --> BAPI --> FE --> PIPE --> UNIT
 ```
 
-### 1. Backend Pytest Suite (`backend/tests/`, 934 tests)
+### 1. Backend Pytest Suite (`backend/tests/`, 939 tests)
 Tests are organized into explicit architectural layers with shared builders/fakes (`tests/fixtures/`) and registered markers in `backend/pytest.ini`:
 
 ```powershell
 cd backend
 
-# Run the full suite (934 tests)
+# Run the full suite (939 tests)
 .\.venv\Scripts\python.exe -m pytest -q
 
 # Run by architectural layer or execution tag
-.\.venv\Scripts\python.exe -m pytest -m unit -q        # 389 pure unit tests (no DB / no FFmpeg)
-.\.venv\Scripts\python.exe -m pytest -m api -q         # 207 FastAPI + SQLite integration tests
+.\.venv\Scripts\python.exe -m pytest -m unit -q        # 403 pure unit tests (no DB / no FFmpeg)
+.\.venv\Scripts\python.exe -m pytest -m api -q         # 215 FastAPI + SQLite integration tests
 .\.venv\Scripts\python.exe -m pytest -m pipeline -q    # 236 pipeline, AI provider fake & FFmpeg tests
 .\.venv\Scripts\python.exe -m pytest -m security -q    # 85 auth, CSRF, headers, FFmpeg SSRF, upload & audit tests
 .\.venv\Scripts\python.exe -m pytest -m smoke -q       # 56 critical-path smoke tests
 ```
 
-- **`tests/unit/`**: RTL BiDi wrapping, SRT/VTT timecode & formatting, segmentation/orphan-word healing, Smart Audio Map window analysis & selective conditioning (`test_smart_audio_and_cost_optimizations.py`), Demucs vocal isolation & WhisperX phoneme alignment/interjection filtering (`test_vocal_isolation_and_whisperx.py`), pipeline quality & long-film diarization cluster re-split (`test_pipeline_quality_upgrade.py`, `test_job_320de88c99_regressions.py`, `test_job_5b4c9f644a_polish.py`), voice-pitch gender (`test_voice_gender.py`), smart end-credits detection, speaker turn splitting & SDH cleanup, missing speech supplementation, QA rules, Git/Release auto-updater (`test_updater.py`), DB migration, and desktop launcher/shortcut logic.
+- **`tests/unit/`**: RTL BiDi wrapping, SRT/VTT timecode & formatting, segmentation/orphan-word healing, embedded Blu-ray PGS (`.sup`) binary parsing, fade-in/fade-out deduplication, contact-sheet alignment/split-retry & video-frame OCR fallback (`test_pgs_ocr.py`), Smart Audio Map window analysis & selective conditioning (`test_smart_audio_and_cost_optimizations.py`), Demucs vocal isolation & WhisperX phoneme alignment/interjection filtering (`test_vocal_isolation_and_whisperx.py`), pipeline quality & long-film diarization cluster re-split (`test_pipeline_quality_upgrade.py`, `test_job_320de88c99_regressions.py`, `test_job_5b4c9f644a_polish.py`), voice-pitch gender (`test_voice_gender.py`), smart end-credits detection, speaker turn splitting & SDH cleanup, missing speech supplementation, QA rules, Git/Release auto-updater (`test_updater.py`), DB migration, and desktop launcher/shortcut logic.
 - **`tests/api/`**: System info & auto-updater endpoints (`update/check`, `update/apply` + active-job `409` guard), multi-provider key vault & live discovery (`test_multi_provider_ai.py`), job persistence & slim listings, live WebSocket segment streaming, segment CRUD & `addressee_gender` updates, undo/redo edit history, upload SHA-256 deduplication & Range parsing, row-scoped retranslation, glossary profiles, speaker detection, retime/reorder, settings/pricing, save-next-to-video, bulk save-next-to-video & bulk ZIP export (`test_bulk_export.py`), and storage cleanup.
 - **`tests/pipeline/`**: Gender in translation on a real two-speaker video (`tests/fixtures/media/conversation_2_genders.mp4` + its script in `conversation_2_genders.json`: voice pitch, diarization, who is spoken to, and the 2nd-person re-check; the diarization test runs when the speaker model is cached in `backend/storage/models`), end-to-end pipeline on generated FFmpeg clips, Whisper threading/OOM fallback/cancellation, Gemini/LLM batching/retries/Flex tier cooldown & single-attempt re-probe (`test_flex.py`), FinOps dHash pre-filtering & Ollama local pre-tagging, OCR & tactical comms boost, foreign speech, sync alignment/burned-in detection, gap recovery, word snapping, video embedding, and per-job logging.
 - **`tests/security/`**: Per-launch session token (`X-SubBuild-Token` & HttpOnly cookie) and UNC path refusal, CSRF Origin/Fetch-Metadata & Host validation, anti-framing/CSP security headers, FFmpeg `-protocol_whitelist file` & AST audit, `Content-Length` upload limits, problem-report & log redaction, and security audit regressions (`test_security_audit_fixes.py`).
 
-### 2. Frontend Checks & Tests (`frontend/`, 144 tests across 27 test files)
+### 2. Frontend Checks & Tests (`frontend/`, 156 tests across 29 test files)
 ```powershell
 cd frontend
 npm run lint    # oxlint
-npm test        # Vitest + React Testing Library (144 tests)
+npm test        # Vitest + React Testing Library (156 tests)
 npm run build   # tsc -b + vitest run + vite build
 ```
 
@@ -570,8 +574,8 @@ mvn test -Pregression "-Dsubbuild.headless=true"
 - **Branch flow (`feature/*` → `main`):** Work is developed on feature/fix branches and merged into **`main`** via Pull Request after passing automated verification (GitHub Actions + Jenkins: pytest, frontend checks, Java RestAssured/Selenium).
 - **Self-Hosted Jenkins CI (Raspberry Pi 4 8GB, Linux `aarch64`):** Configured via [`Jenkinsfile`](Jenkinsfile) and triggered automatically on pushes and PRs to `main` via **GitHub Webhook** (plus manual parameterized runs with `JAVA_PROFILE=regression|smoke`, `RUN_BACKEND_PYTEST`, and `RUN_FRONTEND_CHECKS`).
   1. **Preflight Check:** Verifies `python3`, `node`, `npm`, `java`, `mvn`, `ffmpeg`, and `chromium`/`chromedriver`.
-  2. **Backend Pytest (`934` tests):** Provisions `backend/.venv` (filtering out `nvidia-*` CUDA packages, cached by `requirements.txt` SHA-256) and emits JUnit XML.
-  3. **Frontend Checks & Build (`134` Vitest + Vite `dist`):** Runs `npm ci`, `oxlint`, `tsc -b`, `vitest run`, and `vite build` so `backend/app/main.py` serves `frontend/dist` for Selenium tests.
+  2. **Backend Pytest (`939` tests):** Provisions `backend/.venv` (filtering out `nvidia-*` CUDA packages, cached by `requirements.txt` SHA-256) and emits JUnit XML.
+  3. **Frontend Checks & Build (`156` Vitest + Vite `dist`):** Runs `npm ci`, `oxlint`, `tsc -b`, `vitest run`, and `vite build` so `backend/app/main.py` serves `frontend/dist` for Selenium tests.
   4. **Java Black-Box QA (`53` baseline + 2 new regression specs / `9` smoke):** Executes `mvn -B clean test -P"${JAVA_PROFILE}" -Dsubbuild.headless=true -Dsubbuild.timeoutSeconds=30`, then publishes unified JUnit results and archives `ExtentReports` HTML + failure screenshots.
 - **Cross-Platform Driver & Headless Resolution (`TestConfig` + `DriverFactory`):** Auto-enables `--headless=new` in `CI`/`JENKINS_URL`/`GITHUB_ACTIONS` or display-less Linux environments; preserves Selenium Manager on Windows and GitHub Actions (`ubuntu-latest` `x86_64`), and automatically falls back to OS-packaged `/usr/bin/chromium` + `/usr/bin/chromedriver` on Linux ARM64 (`aarch64`).
 - **GitHub Actions ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)):** Runs backend `pytest` + `pip-audit` and frontend `npm audit` + `oxlint` + `vitest` + `vite build` on `ubuntu-latest` (`main`, PRs, and weekly schedule).

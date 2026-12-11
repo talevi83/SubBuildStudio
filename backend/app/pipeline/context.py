@@ -60,6 +60,10 @@ class PipelineContext:
     selected_subtitle_stream: Optional[int] = None
     supplement_with_whisper: bool = False
     detect_onscreen_text: bool = False
+    ocr_source_mode: str = "auto"
+    selected_pgs_stream: Optional[int] = None
+    pgs_forced_only: bool = False
+    pgs_ocr_mode: str = "vision_batch"
     onscreen_sensitivity: int = 2
     allow_onscreen_overlap: bool = True
     convert_to_metric: bool = False

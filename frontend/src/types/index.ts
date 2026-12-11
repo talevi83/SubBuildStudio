@@ -16,6 +16,8 @@ export type JobStatus =
 
 export type TranscriptionProvider = 'faster_whisper' | 'whisperx';
 export type AudioProcessingMode = 'off' | 'auto' | 'on';
+export type OcrSourceMode = 'auto' | 'pgs' | 'video_frames';
+export type PgsOcrMode = 'vision_batch' | 'local';
 
 export const ACTIVE_STATUSES: JobStatus[] = [
   'IDLE',
@@ -46,12 +48,17 @@ export interface AudioStreamInfo {
 
 export interface SubtitleStreamInfo {
   index: number;
+  stream_index?: number | null;
+  subtitle_index?: number;
   codec_name: string;
   language?: string;
   title?: string | null;
   forced: boolean;
   default: boolean;
+  is_forced?: boolean;
+  is_default?: boolean;
   text_based: boolean;
+  is_pgs?: boolean;
 }
 
 export type SegmentType = 'DIALOGUE' | 'COMMS' | 'ON_SCREEN' | 'FOREIGN';
@@ -82,6 +89,7 @@ export interface ProbeResponse {
   video_streams: VideoStreamInfo[];
   audio_streams: AudioStreamInfo[];
   subtitle_streams?: SubtitleStreamInfo[];
+  has_pgs_subtitles?: boolean;
 }
 
 export interface WordTiming {
@@ -166,6 +174,8 @@ export interface Job {
   warning_message?: string | null;
   video_duration?: number | null;
   audio_streams: AudioStreamInfo[];
+  subtitle_streams?: SubtitleStreamInfo[];
+  has_pgs_subtitles?: boolean;
   selected_audio_stream: number;
   transcription_provider?: TranscriptionProvider;
   whisper_model: string;
@@ -183,6 +193,10 @@ export interface Job {
   selected_subtitle_stream?: number | null;
   supplement_with_whisper?: boolean;
   detect_onscreen_text: boolean;
+  ocr_source_mode?: OcrSourceMode;
+  selected_pgs_stream?: number | null;
+  pgs_forced_only?: boolean;
+  pgs_ocr_mode?: PgsOcrMode;
   onscreen_sensitivity?: number;
   allow_onscreen_overlap?: boolean;
   onscreen_position?: OnscreenPosition;
@@ -299,6 +313,7 @@ export interface SystemInfo {
   transcription_providers?: TranscriptionProvider[];
   whisperx_available?: boolean;
   vocal_isolation_available?: boolean;
+  pgs_local_ocr_available?: boolean;
   whisper_default_model: string;
   whisper_models: string[];
   max_cps_warning: number;
@@ -370,6 +385,10 @@ export interface JobConfig {
   selected_subtitle_stream?: number | null;
   supplement_with_whisper?: boolean;
   detect_onscreen_text: boolean;
+  ocr_source_mode?: OcrSourceMode;
+  selected_pgs_stream?: number | null;
+  pgs_forced_only?: boolean;
+  pgs_ocr_mode?: PgsOcrMode;
   onscreen_sensitivity?: number;
   allow_onscreen_overlap?: boolean;
   onscreen_position?: OnscreenPosition;
@@ -425,6 +444,10 @@ export interface RerunStageOptions {
   onscreen_sensitivity?: number;
   scan_burned_subtitles?: boolean;
   force_vision?: boolean;
+  ocr_source_mode?: OcrSourceMode;
+  selected_pgs_stream?: number | null;
+  pgs_forced_only?: boolean;
+  pgs_ocr_mode?: PgsOcrMode;
   auto_translate?: boolean;
   whisper_model?: string;
   transcription_provider?: TranscriptionProvider;

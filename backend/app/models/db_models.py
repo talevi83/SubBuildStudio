@@ -75,6 +75,7 @@ class Job(SQLModel, table=True):
     warning_message: Optional[str] = None
     video_duration: Optional[float] = None
     audio_streams_json: Optional[str] = None  # JSON encoded list of discovered audio streams
+    subtitle_streams_json: Optional[str] = None  # JSON encoded list of discovered subtitle streams
     selected_audio_stream: int = Field(default=0)
     transcription_provider: str = Field(default="faster_whisper")
     whisper_model: str = Field(default="medium")
@@ -97,6 +98,10 @@ class Job(SQLModel, table=True):
     supplement_with_whisper: bool = Field(default=False)
     # Forced subtitle tracks + Gemini Vision scan for burned-in narrative text
     detect_onscreen_text: bool = Field(default=False)
+    ocr_source_mode: str = Field(default="auto")  # "auto", "pgs", or "video_frames"
+    selected_pgs_stream: Optional[int] = Field(default=None)
+    pgs_forced_only: bool = Field(default=False)
+    pgs_ocr_mode: str = Field(default="vision_batch")  # "vision_batch" or "local"
     # On-screen text sensitivity: 1=Strict, 2=Balanced, 3=Broad
     onscreen_sensitivity: int = Field(default=2)
     # Allow on-screen OCR text to overlap dialogue subtitles (top & bottom of the screen simultaneously)

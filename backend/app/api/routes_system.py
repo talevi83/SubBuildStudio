@@ -70,6 +70,7 @@ def reset_gemini_models_cache() -> None:
 async def get_system_info():
     """Retrieve server hardware capabilities and configuration status."""
     from app.core.provider_keys import PROVIDERS, is_provider_configured, provider_summary, resolve_secret_key
+    from app.pipeline.pgs_ocr import is_local_pgs_ocr_available
 
     hw, version_info = await asyncio.gather(
         asyncio.to_thread(get_hardware_info),
@@ -92,6 +93,7 @@ async def get_system_info():
         transcription_providers=["faster_whisper", "whisperx"],
         whisperx_available=bool(hw.get("whisperx_available")),
         vocal_isolation_available=bool(hw.get("vocal_isolation_available")),
+        pgs_local_ocr_available=is_local_pgs_ocr_available(),
         whisper_default_model=settings.whisper_default_model,
         whisper_models=settings.whisper_models,
         max_cps_warning=settings.max_cps_warning,

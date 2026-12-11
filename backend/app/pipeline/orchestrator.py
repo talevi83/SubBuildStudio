@@ -15,7 +15,7 @@ from app.core.database import engine
 from app.core.job_logging import job_context
 from app.core.ws_manager import ws_manager
 from app.models.db_models import Job, JobStatus, SubtitleSegmentRecord
-from app.models.schemas import AudioStreamInfo
+from app.models.schemas import AudioStreamInfo, SubtitleStreamInfo
 from app.pipeline.context import PipelineCancelled, PipelineContext, RawSegment
 from app.pipeline.stages.audio_stage import AudioExtractionStage
 from app.pipeline.stages.diarize_stage import DiarizeStage
@@ -404,6 +404,12 @@ class PipelineOrchestrator:
                     streams = [AudioStreamInfo(**s) for s in json.loads(job.audio_streams_json)]
                 except Exception:
                     pass
+            subtitle_streams: List[SubtitleStreamInfo] = []
+            if getattr(job, "subtitle_streams_json", None):
+                try:
+                    subtitle_streams = [SubtitleStreamInfo(**s) for s in json.loads(job.subtitle_streams_json)]
+                except Exception:
+                    pass
             glossary = None
             if job.glossary_json:
                 try:
@@ -437,6 +443,7 @@ class PipelineOrchestrator:
                 file_name=job.file_name,
                 duration=job.video_duration or 0.0,
                 audio_streams=streams,
+                subtitle_streams=subtitle_streams,
                 selected_audio_stream=job.selected_audio_stream,
                 transcription_provider=getattr(job, "transcription_provider", "faster_whisper") or "faster_whisper",
                 effective_transcription_provider=getattr(job, "transcription_provider", "faster_whisper") or "faster_whisper",
@@ -455,6 +462,10 @@ class PipelineOrchestrator:
                 selected_subtitle_stream=getattr(job, "selected_subtitle_stream", None),
                 supplement_with_whisper=getattr(job, "supplement_with_whisper", False),
                 detect_onscreen_text=job.detect_onscreen_text,
+                ocr_source_mode=getattr(job, "ocr_source_mode", "auto") or "auto",
+                selected_pgs_stream=getattr(job, "selected_pgs_stream", None),
+                pgs_forced_only=bool(getattr(job, "pgs_forced_only", False)),
+                pgs_ocr_mode=getattr(job, "pgs_ocr_mode", "vision_batch") or "vision_batch",
                 onscreen_sensitivity=getattr(job, "onscreen_sensitivity", 2),
                 allow_onscreen_overlap=getattr(job, "allow_onscreen_overlap", True),
                 convert_to_metric=getattr(job, "convert_to_metric", False),
@@ -529,7 +540,22 @@ class PipelineOrchestrator:
 
                 if req.stage == "SCANNING_ONSCREEN":
                     ctx.detect_onscreen_text = True
-                    ctx.force_vision_ocr = bool(req.force_vision)
+                    if getattr(req, "ocr_source_mode", None) is not None:
+                        ctx.ocr_source_mode = req.ocr_source_mode
+                        if req.ocr_source_mode == "pgs":
+                            ctx.force_vision_ocr = False
+                        elif req.ocr_source_mode == "video_frames":
+                            ctx.force_vision_ocr = True
+                        else:
+                            ctx.force_vision_ocr = bool(req.force_vision)
+                    else:
+                        ctx.force_vision_ocr = bool(req.force_vision)
+                    if getattr(req, "selected_pgs_stream", None) is not None:
+                        ctx.selected_pgs_stream = req.selected_pgs_stream
+                    if getattr(req, "pgs_forced_only", None) is not None:
+                        ctx.pgs_forced_only = bool(req.pgs_forced_only)
+                    if getattr(req, "pgs_ocr_mode", None) is not None:
+                        ctx.pgs_ocr_mode = req.pgs_ocr_mode
                     ctx.scan_burned_subtitles = bool(req.scan_burned_subtitles)
                     if req.onscreen_sensitivity is not None:
                         ctx.onscreen_sensitivity = int(req.onscreen_sensitivity)
@@ -1076,6 +1102,7 @@ class PipelineOrchestrator:
                     self._update_job(
                         video_duration=ctx.duration,
                         audio_streams_json=json.dumps([s.model_dump() for s in ctx.audio_streams]),
+                        subtitle_streams_json=json.dumps([s.model_dump() for s in ctx.subtitle_streams]),
                     )
                 elif stage_status == JobStatus.EXTRACTING_AUDIO:
                     if self.mode != "rerun_stage":

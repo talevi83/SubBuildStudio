@@ -1,7 +1,7 @@
 # מסמך אפיון, אסטרטגיה וכיסוי בדיקות (STP / STD) — SubBuild Studio
 
 > [!NOTE]
-> מסמך זה משמש כ**מפרט בדיקות מערכתי (Software Test Plan & Description)** עבור פרויקט **SubBuild Studio** (נכון לענף `feat/studio-ux-enhancements` / קומיט `5d2dd50`). המסמך מפרט לפי נושאים וסעיפים **מה נבדק**, **איך בדיוק הבדיקה ממומשת** (כולל Fakes, בידוד DB, קליפי FFmpeg סינתטיים, צילומי DOM ו־Black-Box API), ו**תנאי הקבלה (Pass Criteria)** בכל שכבות המערכת.
+> מסמך זה משמש כ**מפרט בדיקות מערכתי (Software Test Plan & Description)** עבור פרויקט **SubBuild Studio** (נכון לענף `feat/pgs-subtitle-ocr`). המסמך מפרט לפי נושאים וסעיפים **מה נבדק**, **איך בדיוק הבדיקה ממומשת** (כולל Fakes, בידוד DB, קליפי FFmpeg סינתטיים, צילומי DOM ו־Black-Box API), ו**תנאי הקבלה (Pass Criteria)** בכל שכבות המערכת.
 
 ---
 
@@ -15,9 +15,9 @@
 flowchart TD
     L5["שכבה 5: Black-Box UI E2E<br/>Java 21 + Selenium 4 POM (Chrome/Chromium/Edge)<br/>אימות מקצה-לקצה של הדפדפן מול השרת וה-dist הבנוי"]
     L4["שכבה 4: Black-Box API & Security Contracts<br/>Java 21 + RestAssured<br/>אימות HTTP חיצוני: אימות Token, CSRF, שגיאות 400/401/403/404/409/422"]
-    L3["שכבה 3: Frontend Unit, Component & Store<br/>Vitest + React Testing Library (134 טסטים ב-26 קבצים) + oxlint + tsc -b"]
-    L2["שכבה 2: Backend API, Pipeline & Security<br/>Pytest (528 טסטים: 207 API + 236 Pipeline + 85 Security)<br/>FastAPI TestClient, SQLite מבודד, AI Fakes, קליפי FFmpeg אמיתיים"]
-    L1["שכבה 1: Pure Unit & Domain Rules<br/>Pytest (393 טסטים ב-36 קבצים)<br/>לוגיקה טהורה ללא DB וללא I/O של FFmpeg"]
+    L3["שכבה 3: Frontend Unit, Component & Store<br/>Vitest + React Testing Library (156 טסטים ב-29 קבצים) + oxlint + tsc -b"]
+    L2["שכבה 2: Backend API, Pipeline & Security<br/>Pytest (536 טסטים: 215 API + 236 Pipeline + 85 Security)<br/>FastAPI TestClient, SQLite מבודד, AI Fakes, קליפי FFmpeg אמיתיים"]
+    L1["שכבה 1: Pure Unit & Domain Rules<br/>Pytest (403 טסטים ב-38 קבצים)<br/>לוגיקה טהורה ללא DB וללא I/O של FFmpeg"]
 
     L5 --> L4 --> L3 --> L2 --> L1
 ```
@@ -26,12 +26,12 @@ flowchart TD
 
 | שכבה / כלי | מיקום | כמות קבצים | כמות בדיקות | אופן ההרצה |
 |---|---|---:|---:|---|
-| **Pytest — Unit** (`-m unit`) | [backend/tests/unit](../backend/tests/unit) | 36 | **393** | בתוך תהליך Python, מהיר ודטרמיניסטי ללא DB/FFmpeg |
-| **Pytest — API** (`-m api`) | [backend/tests/api](../backend/tests/api) | 24 | **207** | `TestClient(app)` מול SQLite זמני |
+| **Pytest — Unit** (`-m unit`) | [backend/tests/unit](../backend/tests/unit) | 38 | **403** | בתוך תהליך Python, מהיר ודטרמיניסטי ללא DB/FFmpeg |
+| **Pytest — API** (`-m api`) | [backend/tests/api](../backend/tests/api) | 25 | **215** | `TestClient(app)` מול SQLite זמני |
 | **Pytest — Pipeline** (`-m pipeline`) | [backend/tests/pipeline](../backend/tests/pipeline) | 17 | **236** | הרצת Pipeline/Stages עם מודלי Fake + קליפי FFmpeg אמיתיים |
 | **Pytest — Security** (`-m security`) | [backend/tests/security](../backend/tests/security) | 7 | **85** | בדיקות הרשאות, CSRF, כותרות, SSFR/UNC, העלאות ו־Redaction |
-| **סה"כ Backend Pytest** | [backend/tests](../backend/tests) | **84** | **921** | מתוכם **56** מסומנים גם כ־`@pytest.mark.smoke` |
-| **Frontend — Vitest + RTL + Static** | [frontend/src/__tests__](../frontend/src/__tests__) | **26** | **134** | סביבת `jsdom`, + בדיקות סטטיות `oxlint` ו־`tsc -b` + `vite build` |
+| **סה"כ Backend Pytest** | [backend/tests](../backend/tests) | **87** | **939** | מתוכם **56** מסומנים גם כ־`@pytest.mark.smoke` |
+| **Frontend — Vitest + RTL + Static** | [frontend/src/__tests__](../frontend/src/__tests__) | **29** | **156** | סביבת `jsdom`, + בדיקות סטטיות `oxlint` ו־`tsc -b` + `vite build` |
 | **Java Black-Box QA (Maven)** | [qa-automation-java/src/test/java](../qa-automation-java/src/test/java) | **7 מחלקות בדיקה** | **35 מתודות** (53 הרצות baseline ב־CI + 2 הרצות רגרסיה חדשות) | שרת `uvicorn` מבודד + `RestAssured` + `Selenium 4` |
 
 ### 1.2 עקרונות הבידוד והתשתית ([conftest.py](../backend/tests/conftest.py))
@@ -83,7 +83,12 @@ flowchart TD
   - [test_gap_recovery.py](../backend/tests/pipeline/test_gap_recovery.py) (13 טסטים): מציאת פערי אודיו לא מכוסים (לפי חותמות מילים ולא רק גבולות סגמנט), מדידת עוצמת קול בדציבלים, קריטריוני סירוב (`low confidence`, `no_speech`, `repetitive`, `echo of the prompt words`, שכפול שכן), ושמירה על צעקות פקודה קצרות תחת רעש; כולל טסט עם **קובץ וידאו FFmpeg אמיתי** (`test_recovered_lines_reach_the_subtitles`).
   - [test_word_snap.py](../backend/tests/pipeline/test_word_snap.py) (10 טסטים): הצמדת תחילת מילה ש־Whisper הצמיד להפסקה שמעליה לתחילת הדיבור ב־VAD (מבלי להזיז אחורה או לפגוע בדיבור שה־VAD פספס).
 
-### 3.3 טקסט על המסך (OCR), כתוביות סיום, שפה זרה, הטמעות וסנכרון קיים
+### 3.3 טקסט על המסך (OCR), כתוביות Blu-ray PGS מוטמעות, כתוביות סיום, שפה זרה, הטמעות וסנכרון קיים
+- **OCR לכתוביות Blu-ray PGS מוטמעות (`.sup`) ופולבק ל־Video Frame OCR ([test_pgs_ocr.py](../backend/tests/unit/test_pgs_ocr.py), 4 טסטים — חדש):**
+  - פרסור בינארי טהור ב־Python של חבילות `.sup` (`PG` header, קצב שעון `90kHz`, סגמנטי `PCS`/`WDS`/`PDS`/`ODS` עם קידוד RLE, פענוח פלטות BT.709 YCbCr→RGBA, דגל `Forced` `0x40`, וסגירת זמן תצוגה ע"י Display Set מנקה).
+  - איחוד פריימי Fade-in / Fade-out רצופים באמצעות חתימת אטימות מנורמלת לשמירת תמונת שיא האטימות (`peak alpha`) על רקע כהה מרופד (`18px`), ומיזוג כפילויות Post-OCR עם פער `< 200ms`.
+  - בניית Contact Sheet אנכי ממוספר (`[001]`, `[002]`, ...) עם אימות JSON קשיח ופיצול רקורסיבי לחצאים (`split-in-half retry`) כשחסר אינדקס כך שאף חותמת זמן לא אובדת.
+  - ניתוב אוטומטי (`should_use_pgs_ocr`) לצנרת PGS כשקיים `hdmv_pgs_subtitle` ופולבק מלא ללא רגרסיה לצנרת דגימת פריימי הווידאו הקיימת כשאין PGS או כשהמשתמש בוחר On-Screen/Burned-in OCR.
 - **On-Screen Text & Tactical Comms ([test_comms_onscreen.py](../backend/tests/pipeline/test_comms_onscreen.py), 30 טסטים):** רמות רגישות 1–3, חפיפה מותרת או נחתכת בין כתובית מסך לדיבור, מיזוג גילויי Typewriter והתראה בפריימים רצופים, בחירת פריימים לפי שינוי סצנה, Two-Pass Screening ב־OCR ([test_job_320de88c99_regressions.py](../backend/tests/unit/test_job_320de88c99_regressions.py)), שרשרת פילטרים של אודיו סראונד לקשר רדיו ב־FFmpeg, סיווג `COMMS`, והגדרת `onscreen_position` + E2E על forced track ועל Fake Vision.
 - **End-Credits Detection ([test_credits_detect.py](../backend/tests/unit/test_credits_detect.py), 7 טסטים):** הבחנה בין רול קרדיטים גולל לבין סצנות mid-credits ו־post-credits (סגנון Marvel) ושמירתן מפני דילוג.
 - **ערוץ כתוביות מוטמע והשלמת דיבור חסר ([test_embedded_subtitles.py](../backend/tests/pipeline/test_embedded_subtitles.py), 6 טסטים; [test_missing_speech.py](../backend/tests/unit/test_missing_speech.py), 7 טסטים):** העדפת ערוץ נקי על פני SDH, ניקוי תגיות לחישה, והשלמת משפטים שנדבקו או דולגו מול תוצרי Whisper בלי ליצור כפילויות.
@@ -134,8 +139,9 @@ flowchart TD
   - [test_edits_during_translation.py](../backend/tests/pipeline/test_edits_during_translation.py) (8 טסטים): הגנת שורות שהמשתמש ערך תוך כדי ריצת תרגום מקבילה (כולל ב־retry) מפני דריסה ע"י השרת, ו־`run_cancellable`.
   - [test_batch_queue_and_autosave.py](../backend/tests/api/test_batch_queue_and_autosave.py) (4 טסטים), [test_review_fixes.py](../backend/tests/api/test_review_fixes.py) (21 טסטים), [test_review_round2.py](../backend/tests/api/test_review_round2.py) (6 טסטים): סריאליזציית תור פרקים, הגנת ערכים סופיים (`math.isfinite`), ו־concurrency locks על undo והעלאה כפולה.
 
-### 5.2 בדיקות ממשק, ביצועים וחוויית משתמש (Frontend Vitest — 26 קבצים, 134 טסטים)
+### 5.2 בדיקות ממשק, ביצועים וחוויית משתמש (Frontend Vitest — 29 קבצים, 156 טסטים)
 הממשק נבדק ברמת רכיב, Store וזרימות עבודה ב־`jsdom`:
+- **ממשק בחירת מקור PGS OCR ופולבק אוטומטי ([pgs_ocr_ui.test.tsx](../frontend/src/__tests__/pgs_ocr_ui.test.tsx), 2 טסטים — חדש):** בדיקת בחירת ברירת מחדל אוטומטית ל־Embedded PGS כש־`has_pgs_subtitles=true`, בחירת ערוץ עם תגית `[Forced]`, סינון *Forced subtitles only*, מעבר ידני ל־Video Frame OCR Fallback, והצגת הודעת סטטוס אוטומטית ללא לחיצות נוספות כשאין ערוצי PGS (לצד [settings_widgets.test.tsx](../frontend/src/__tests__/settings_widgets.test.tsx) ו־[audit_followups.test.tsx](../frontend/src/__tests__/audit_followups.test.tsx)).
 - **ביצועי טבלה ווירטואליזציה ([subtitle_virtual_scroll.test.tsx](../frontend/src/__tests__/subtitle_virtual_scroll.test.tsx), 6 טסטים):** מדידה ע"י `React.Profiler` שטיקים שוטפים של התקדמות (`progress_percent` / `speed_factor`) **לא גורמים ל־re-render של הטבלה**; אימות גובה מדוד (`104px`), נעילת scroll anchoring, וקפיצה מיידית לשורה `#120` בטבלה של 200 שורות.
 - **שיפורי UX חדשים בסטודיו ([studio_ux_enhancements.test.tsx](../frontend/src/__tests__/studio_ux_enhancements.test.tsx), 6 טסטים):**
   1. בקרי נגן: כפתור **`+3s`** (`player-forward3-btn`), מחזור מהירות ניגון (`1×`→`1.25×`→…), השתקת קול/סליידר עוצמה, ולופ כתובית פעילה בלחיצת `L` (`KeyL`).
@@ -203,14 +209,14 @@ flowchart TD
 ### 9.1 פקודות הרצה לפי שכבה
 ```powershell
 # 1. Backend Pytest (מהתיקייה הראשית או backend/)
-backend\.venv\Scripts\pytest.exe backend/tests -q                # כל 921 הבדיקות
+backend\.venv\Scripts\pytest.exe backend/tests -q                # כל 939 הבדיקות
 backend\.venv\Scripts\pytest.exe backend/tests -m smoke -q       # 56 בדיקות Smoke מהירות
 backend\.venv\Scripts\pytest.exe backend/tests -m security -q    # 85 בדיקות אבטחה
 
 # 2. Frontend Checks + Vitest + Build
 cd frontend
 npm run lint     # oxlint (0 errors)
-npm run build    # tsc -b && vitest run (134/134 across 26 specs) && vite build
+npm run build    # tsc -b && vitest run (156/156 across 29 specs) && vite build
 
 # 3. Java Enterprise Black-Box QA (בסביבה עם Maven + Chrome/Chromium)
 cd qa-automation-java
