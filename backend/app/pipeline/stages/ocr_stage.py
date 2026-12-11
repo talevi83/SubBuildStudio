@@ -18,11 +18,15 @@ The building blocks live next to this stage: `embedded_tracks` (layer 1), `frame
 """
 import asyncio
 import logging
+import shutil
+import tempfile
 import time
+from pathlib import Path
 from typing import Any, List, Optional
 
 from app.core.config import settings
 from app.models.db_models import SegmentType
+from app.models.schemas import SubtitleStreamInfo
 from app.pipeline.context import PipelineCancelled, PipelineContext
 from app.pipeline.embedded_tracks import extract_forced_track, pick_forced_track
 from app.pipeline.foreign_speech import READ_MARGIN
@@ -34,8 +38,11 @@ from app.pipeline.frame_sampling import (
     sample_subtitle_crops,
     select_frames,
 )
-from app.pipeline.onscreen_merge import FrameDetection, _same_text, merge_frame_detections
+from app.pipeline.onscreen_merge import FrameDetection, _same_text, make_onscreen_segment, merge_frame_detections
 from app.pipeline.onscreen_vision import SUBTITLE_INSTRUCTION, _gemini_detect, get_vision_system_instruction
+from app.pipeline.pgs_ocr import is_local_pgs_ocr_available, run_pgs_ocr
+from app.pipeline.pgs_parser import extract_pgs_sup, parse_pgs_sup, pick_pgs_track
+from app.pipeline.pgs_preprocess import deduplicate_pgs_cues, merge_consecutive_ocr_cues
 from app.pipeline.stages.base import PipelineStage, ProgressCallback
 
 logger = logging.getLogger(__name__)
@@ -73,8 +80,26 @@ def screening_resolution(app_settings: Any) -> Optional[str]:
     return screen
 
 
+def should_use_pgs_ocr(ctx: PipelineContext) -> Optional[SubtitleStreamInfo]:
+    """
+    Determine whether this job should run embedded PGS `.sup` OCR and return the selected track,
+    or None to fall back to the standard video-frame OCR pipeline.
+    """
+    source_mode = (getattr(ctx, "ocr_source_mode", "auto") or "auto").strip().lower()
+    if source_mode == "video_frames":
+        return None
+    if getattr(ctx, "force_vision_ocr", False) and source_mode != "pgs":
+        return None
+    return pick_pgs_track(
+        ctx.subtitle_streams,
+        selected_pgs_stream=getattr(ctx, "selected_pgs_stream", None),
+        prefer_forced=bool(getattr(ctx, "pgs_forced_only", False)),
+        source_language=ctx.effective_source_language,
+    )
+
+
 class OnScreenTextStage(PipelineStage):
-    """Pipeline stage producing ON_SCREEN segments (forced track, else frame scan)."""
+    """Pipeline stage producing ON_SCREEN segments (PGS OCR / forced track / frame scan)."""
 
     def __init__(self, client_factory=None):
         # Injectable for tests: () -> google.genai.Client-like object
@@ -87,7 +112,12 @@ class OnScreenTextStage(PipelineStage):
     @staticmethod
     def start_frame_sampling(ctx: PipelineContext) -> None:
         """Kick off ffmpeg frame sampling in the background (called right after audio extraction)."""
-        if ctx.detect_onscreen_text and ctx.frame_task is None and pick_forced_track(ctx.subtitle_streams) is None:
+        if (
+            ctx.detect_onscreen_text
+            and ctx.frame_task is None
+            and pick_forced_track(ctx.subtitle_streams) is None
+            and should_use_pgs_ocr(ctx) is None
+        ):
             ctx.frame_task = asyncio.ensure_future(sample_frames(ctx))
 
     def _client(self, ctx: PipelineContext):
@@ -121,7 +151,45 @@ class OnScreenTextStage(PipelineStage):
             await progress(100.0, "On-screen text detection disabled; skipping")
             return
 
+        # Older jobs created before subtitle_streams_json was persisted may need a quick probe on rerun
+        if (
+            not ctx.subtitle_streams
+            and (getattr(ctx, "ocr_source_mode", "auto") or "auto") == "pgs"
+            and ctx.video_path
+            and Path(ctx.video_path).is_file()
+        ):
+            try:
+                from app.pipeline.stages.probe_stage import probe_media_file
+
+                probe_res = await probe_media_file(ctx.video_path)
+                ctx.subtitle_streams = probe_res.subtitle_streams
+            except Exception as exc:
+                logger.warning(f"Lazy subtitle stream probe failed during PGS rerun: {exc}")
+
         client = self._client(ctx)
+        pgs_track = should_use_pgs_ocr(ctx)
+        if pgs_track is not None:
+            pgs_mode = (getattr(ctx, "pgs_ocr_mode", "vision_batch") or "vision_batch").strip().lower()
+            if pgs_mode == "vision_batch" and client is None:
+                if is_local_pgs_ocr_available():
+                    pgs_mode = "local"
+                else:
+                    self._cancel_sampling(ctx)
+                    ctx.warnings.append(
+                        "Embedded PGS subtitle OCR skipped: it needs an AI Vision provider key (or local OCR)."
+                    )
+                    await progress(100.0, "Embedded PGS subtitle OCR skipped (no Vision provider configured)")
+                    return
+
+            if await self._run_pgs_ocr(ctx, pgs_track, client, pgs_mode, progress):
+                total_pgs = len(ctx.onscreen_segments) + len(ctx.embedded_dialogue_segments)
+                await progress(
+                    100.0,
+                    f"Extracted {total_pgs} PGS caption(s)"
+                    + (f" and {len(ctx.foreign_ocr_segments)} foreign subtitle(s)" if ctx.foreign_ocr_segments else ""),
+                )
+                return
+
         used_forced = await self._narrative_text(ctx, client, progress)
         await self._foreign_subtitles(ctx, client, progress, used_forced)
         await progress(
@@ -129,6 +197,126 @@ class OnScreenTextStage(PipelineStage):
             f"Found {len(ctx.onscreen_segments)} on-screen captions"
             + (f" and {len(ctx.foreign_ocr_segments)} subtitles for foreign speech" if ctx.foreign_spans else ""),
         )
+
+    # -- embedded PGS (.sup) subtitle OCR -----------------------------------------
+
+    async def _run_pgs_ocr(
+        self,
+        ctx: PipelineContext,
+        pgs_track: SubtitleStreamInfo,
+        client: Any,
+        pgs_mode: str,
+        progress,
+    ) -> bool:
+        """Run embedded PGS extraction, parsing, deduplication, and OCR. Returns True on success."""
+        self._cancel_sampling(ctx)
+        temp_dir = Path(tempfile.mkdtemp(prefix=f"subbuild_pgs_{ctx.job_id}_"))
+        try:
+            track_label = pgs_track.title or (pgs_track.language or "").upper() or f"#{pgs_track.index}"
+            await progress(10.0, f"Extracting embedded PGS track #{pgs_track.index} ({track_label})...")
+            sup_path = await extract_pgs_sup(ctx.video_path, pgs_track, temp_dir / "track.sup", ctx=ctx)
+            ctx.raise_if_cancelled()
+
+            await progress(25.0, "Parsing PGS subtitle bitmaps...")
+            duration_ms = int(round(ctx.duration * 1000)) if ctx.duration else None
+            forced_only = bool(getattr(ctx, "pgs_forced_only", False))
+            raw_cues = await asyncio.to_thread(
+                parse_pgs_sup,
+                sup_path,
+                forced_only=forced_only,
+                stream_is_forced=pgs_track.looks_forced,
+                video_duration_ms=duration_ms,
+            )
+
+            is_sliced = getattr(ctx, "range_start", None) is not None or getattr(ctx, "range_end", None) is not None
+            if is_sliced:
+                lo = float(ctx.range_start or 0.0)
+                hi = float(ctx.range_end) if ctx.range_end is not None else float("inf")
+                raw_cues = [
+                    c for c in raw_cues
+                    if lo <= ((c.start_time + c.end_time) / 2.0) <= hi
+                ]
+
+            deduped = await asyncio.to_thread(deduplicate_pgs_cues, raw_cues)
+            if not deduped:
+                await progress(95.0, "No matching PGS subtitle events found")
+                return True
+
+            await progress(35.0, f"Running OCR on {len(deduped)} PGS subtitle bitmap(s)...")
+
+            async def _on_batch(done: int, total: int) -> None:
+                pct = 35.0 + 57.0 * (done / max(1, total))
+                await progress(pct, f"OCR processed {done}/{total} PGS batch(es)...")
+
+            ocr_cues = await run_pgs_ocr(
+                deduped,
+                ctx,
+                mode=pgs_mode,
+                client=client,
+                on_batch_progress=_on_batch,
+            )
+            await progress(95.0, "Merging PGS OCR cues...")
+            merged_cues = merge_consecutive_ocr_cues(ocr_cues)
+
+            spoken_list = ctx.embedded_dialogue_segments or [
+                {"start_time": s.start_time, "end_time": s.end_time, "original_text": s.text}
+                for s in ctx.raw_segments
+            ]
+            has_spoken = bool(spoken_list)
+            use_as_dialogue = (
+                not has_spoken
+                and not is_sliced
+                and not ctx.refined_segments
+                and not forced_only
+                and not pgs_track.looks_forced
+            )
+
+            for cue in merged_cues:
+                start_s = round(cue.start_time, 3)
+                end_s = round(max(cue.end_time, cue.start_time + 0.5), 3)
+                if has_spoken:
+                    mid = (start_s + end_s) / 2.0
+                    if any(span["start"] <= mid <= span["end"] for span in ctx.foreign_spans):
+                        seg = make_onscreen_segment(start_s, end_s, cue.text, bracket=False, min_duration=0.5)
+                        seg["segment_type"] = SegmentType.FOREIGN.value
+                        ctx.foreign_ocr_segments.append(seg)
+                        continue
+                    is_dup = any(
+                        _same_text(cue.text, d["original_text"])
+                        and max(0.0, min(end_s, d["end_time"]) - max(start_s, d["start_time"])) > 0.0
+                        for d in spoken_list
+                    )
+                    if is_dup:
+                        continue
+                    ctx.onscreen_segments.append(
+                        make_onscreen_segment(start_s, end_s, cue.text, bracket=False, min_duration=0.5)
+                    )
+                elif use_as_dialogue and cue.position == "bottom":
+                    ctx.embedded_dialogue_segments.append({
+                        "index": len(ctx.embedded_dialogue_segments) + 1,
+                        "start_time": start_s,
+                        "end_time": end_s,
+                        "original_text": cue.text,
+                        "translated_text": None,
+                        "translation_failed": False,
+                        "segment_type": SegmentType.DIALOGUE.value,
+                        "confidence": 1.0,
+                    })
+                else:
+                    ctx.onscreen_segments.append(
+                        make_onscreen_segment(start_s, end_s, cue.text, bracket=False, min_duration=0.5)
+                    )
+
+            ctx.onscreen_segments.sort(key=lambda s: s["start_time"])
+            return True
+        except (PipelineCancelled, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            logger.warning(f"Embedded PGS OCR failed ({exc}); falling back to video-frame OCR", exc_info=True)
+            ctx.warnings.append(f"Embedded PGS OCR failed ({exc}); fell back to video-frame OCR.")
+            return False
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
     # -- narrative titles / signs ------------------------------------------------
 

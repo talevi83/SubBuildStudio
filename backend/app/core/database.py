@@ -110,6 +110,11 @@ _ADDED_COLUMNS = {
         "vocal_isolation": "BOOLEAN NOT NULL DEFAULT 0",
         "vocal_isolation_mode": "VARCHAR NOT NULL DEFAULT 'off'",
         "comms_boost_mode": "VARCHAR NOT NULL DEFAULT 'off'",
+        "subtitle_streams_json": "VARCHAR",
+        "ocr_source_mode": "VARCHAR NOT NULL DEFAULT 'auto'",
+        "selected_pgs_stream": "INTEGER",
+        "pgs_forced_only": "BOOLEAN NOT NULL DEFAULT 0",
+        "pgs_ocr_mode": "VARCHAR NOT NULL DEFAULT 'vision_batch'",
     },
     "subtitle_segments": {
         "translation_failed": "BOOLEAN NOT NULL DEFAULT 0",

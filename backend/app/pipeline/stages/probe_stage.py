@@ -116,14 +116,24 @@ async def probe_media_file(file_path: str) -> ProbeResponse:
             tags = stream.get("tags") or {}
             disposition = stream.get("disposition") or {}
             codec = stream.get("codec_name", "unknown")
+            raw_stream_idx = stream.get("index")
+            stream_index = int(raw_stream_idx) if raw_stream_idx is not None else None
+            is_forced = bool(disposition.get("forced"))
+            is_default = bool(disposition.get("default"))
+            is_pgs = (codec or "").strip().lower() == "hdmv_pgs_subtitle"
             subtitle_streams.append(SubtitleStreamInfo(
                 index=subtitle_idx,
+                stream_index=stream_index,
+                subtitle_index=subtitle_idx,
                 codec_name=codec,
                 language=tags.get("language") or "und",
                 title=tags.get("title"),
-                forced=bool(disposition.get("forced")),
-                default=bool(disposition.get("default")),
-                text_based=codec in TEXT_SUBTITLE_CODECS,
+                forced=is_forced,
+                default=is_default,
+                is_forced=is_forced,
+                is_default=is_default,
+                text_based=(codec in TEXT_SUBTITLE_CODECS and not is_pgs),
+                is_pgs=is_pgs,
             ))
             subtitle_idx += 1
 
@@ -136,6 +146,7 @@ async def probe_media_file(file_path: str) -> ProbeResponse:
         video_streams=video_streams,
         audio_streams=audio_streams,
         subtitle_streams=subtitle_streams,
+        has_pgs_subtitles=any(s.is_pgs for s in subtitle_streams),
         chapters=chapters,
     )
 

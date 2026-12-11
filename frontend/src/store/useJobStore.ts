@@ -46,6 +46,10 @@ const DEFAULT_CONFIG: JobConfig = {
   selected_subtitle_stream: null,
   supplement_with_whisper: false,
   detect_onscreen_text: false,
+  ocr_source_mode: 'auto',
+  selected_pgs_stream: null,
+  pgs_forced_only: false,
+  pgs_ocr_mode: 'vision_batch',
   onscreen_sensitivity: 2,
   allow_onscreen_overlap: true,
   onscreen_position: 'top_center',
@@ -90,6 +94,7 @@ function saveConfig(config: JobConfig) {
       gemini_api_key_override: _key,
       selected_audio_stream: _stream,
       selected_subtitle_stream: _subStream,
+      selected_pgs_stream: _pgsStream,
       initial_prompt: _prompt,
       context_notes: _notes,
       glossary_profile: _series,
@@ -850,6 +855,10 @@ export const useJobStore = create<JobState>((set, get) => {
     },
 
     setProbeResult: (probeResult) => {
+      const pgsTracks = (probeResult?.subtitle_streams || []).filter(
+        (s) => s.is_pgs || s.codec_name === 'hdmv_pgs_subtitle'
+      );
+      const hasPgs = Boolean(probeResult?.has_pgs_subtitles || pgsTracks.length > 0);
       set((state) => ({
         probeResult,
         batchProbes: probeResult ? [probeResult] : [],
@@ -857,6 +866,8 @@ export const useJobStore = create<JobState>((set, get) => {
           ...state.pipelineConfig,
           selected_audio_stream: 0,
           selected_subtitle_stream: null,
+          selected_pgs_stream: hasPgs ? (pgsTracks[0]?.subtitle_index ?? pgsTracks[0]?.index ?? null) : null,
+          ocr_source_mode: hasPgs ? 'pgs' : 'auto',
           // A new video starts without a series glossary until the user picks one
           glossary_profile: '',
         },
@@ -865,13 +876,20 @@ export const useJobStore = create<JobState>((set, get) => {
 
     setBatchProbes: (probes) => {
       const sorted = probes.length > 1 ? naturalSortBy(probes, (p) => p.file_name) : [...probes];
+      const first = sorted[0] ?? null;
+      const pgsTracks = (first?.subtitle_streams || []).filter(
+        (s) => s.is_pgs || s.codec_name === 'hdmv_pgs_subtitle'
+      );
+      const hasPgs = Boolean(first?.has_pgs_subtitles || pgsTracks.length > 0);
       set((state) => ({
         batchProbes: sorted,
-        probeResult: sorted[0] ?? null,
+        probeResult: first,
         pipelineConfig: {
           ...state.pipelineConfig,
           selected_audio_stream: 0,
           selected_subtitle_stream: null,
+          selected_pgs_stream: hasPgs ? (pgsTracks[0]?.subtitle_index ?? pgsTracks[0]?.index ?? null) : null,
+          ocr_source_mode: hasPgs ? 'pgs' : 'auto',
           glossary_profile: '',
         },
       }));

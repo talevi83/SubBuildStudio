@@ -15,6 +15,7 @@ dependencies = [
     "google-genai>=3.3.0,<4",
     "pydantic-settings>=2.16.3,<3",
     "python-multipart>=0.0.33",
+    "numpy>=1.26.0",
     "httpx>=0.28.1",
     "Pillow>=13.0.0",
 ]

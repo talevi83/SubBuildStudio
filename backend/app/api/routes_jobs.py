@@ -51,6 +51,7 @@ from app.models.schemas import (
     MergeSegmentsRequest,
     SplitSegmentRequest,
     SubtitleSegmentSchema,
+    SubtitleStreamInfo,
     WaveformResponse,
     WordTimingSchema,
 )
@@ -184,6 +185,13 @@ def _job_to_response(
             streams = [AudioStreamInfo(**s) for s in json.loads(job.audio_streams_json)]
         except Exception:
             pass
+    subtitle_streams: List[SubtitleStreamInfo] = []
+    if getattr(job, "subtitle_streams_json", None):
+        try:
+            subtitle_streams = [SubtitleStreamInfo(**s) for s in json.loads(job.subtitle_streams_json)]
+        except Exception:
+            pass
+    has_pgs_subtitles = any(s.is_pgs for s in subtitle_streams)
     glossary = None
     if job.glossary_json:
         try:
@@ -267,6 +275,8 @@ def _job_to_response(
         warning_message=job.warning_message,
         video_duration=job.video_duration,
         audio_streams=streams,
+        subtitle_streams=subtitle_streams,
+        has_pgs_subtitles=has_pgs_subtitles,
         selected_audio_stream=job.selected_audio_stream,
         transcription_provider=getattr(job, "transcription_provider", "faster_whisper") or "faster_whisper",
         whisper_model=job.whisper_model,
@@ -284,6 +294,10 @@ def _job_to_response(
         selected_subtitle_stream=getattr(job, "selected_subtitle_stream", None),
         supplement_with_whisper=getattr(job, "supplement_with_whisper", False),
         detect_onscreen_text=job.detect_onscreen_text,
+        ocr_source_mode=getattr(job, "ocr_source_mode", "auto") or "auto",
+        selected_pgs_stream=getattr(job, "selected_pgs_stream", None),
+        pgs_forced_only=bool(getattr(job, "pgs_forced_only", False)),
+        pgs_ocr_mode=getattr(job, "pgs_ocr_mode", "vision_batch") or "vision_batch",
         onscreen_sensitivity=getattr(job, "onscreen_sensitivity", 2),
         allow_onscreen_overlap=getattr(job, "allow_onscreen_overlap", True),
         onscreen_position=getattr(job, "onscreen_position", "top_center") or "top_center",
@@ -428,6 +442,10 @@ async def create_job(req: JobCreate, session: Session = Depends(get_session)):
         selected_subtitle_stream=req.selected_subtitle_stream,
         supplement_with_whisper=getattr(req, "supplement_with_whisper", False),
         detect_onscreen_text=req.detect_onscreen_text,
+        ocr_source_mode=req.ocr_source_mode,
+        selected_pgs_stream=req.selected_pgs_stream,
+        pgs_forced_only=bool(req.pgs_forced_only),
+        pgs_ocr_mode=req.pgs_ocr_mode,
         onscreen_sensitivity=req.onscreen_sensitivity,
         allow_onscreen_overlap=req.allow_onscreen_overlap,
         onscreen_position=(req.onscreen_position or "").strip() or getattr(saved_settings, "onscreen_position", "top_center"),

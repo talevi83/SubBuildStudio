@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import List, Literal, Optional, Any, Dict
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.models.db_models import JobStatus
 
 
@@ -20,19 +20,44 @@ class AudioStreamInfo(BaseModel):
     title: Optional[str] = None
 
 
+OcrSourceMode = Literal["auto", "pgs", "video_frames"]
+PgsOcrMode = Literal["vision_batch", "local"]
+
+
 class SubtitleStreamInfo(BaseModel):
     index: int = Field(description="Stream index within subtitle streams (0-based, for -map 0:s:N)")
+    stream_index: Optional[int] = Field(default=None, description="Global container stream index (for -map 0:<stream_index>)")
+    subtitle_index: Optional[int] = Field(default=None, description="0-based subtitle stream index")
     codec_name: str
     language: Optional[str] = "und"
     title: Optional[str] = None
     forced: bool = False
     default: bool = False
+    is_forced: bool = False
+    is_default: bool = False
     text_based: bool = True  # False for image subtitles (PGS/VobSub) which can't be parsed as text
+    is_pgs: bool = False
+
+    @model_validator(mode="after")
+    def _normalize_stream_metadata(self):
+        if self.subtitle_index is None:
+            self.subtitle_index = self.index
+        forced_flag = bool(self.forced or self.is_forced)
+        self.forced = forced_flag
+        self.is_forced = forced_flag
+        default_flag = bool(self.default or self.is_default)
+        self.default = default_flag
+        self.is_default = default_flag
+        is_pgs_codec = (self.codec_name or "").strip().lower() == "hdmv_pgs_subtitle"
+        self.is_pgs = bool(self.is_pgs or is_pgs_codec)
+        if self.is_pgs:
+            self.text_based = False
+        return self
 
     @property
     def looks_forced(self) -> bool:
         title = (self.title or "").lower()
-        return self.forced or "forced" in title or "signs" in title
+        return self.forced or self.is_forced or "forced" in title or "signs" in title
 
     @property
     def looks_sdh(self) -> bool:
@@ -54,7 +79,13 @@ class ProbeResponse(BaseModel):
     video_streams: List[Dict[str, Any]] = []
     audio_streams: List[AudioStreamInfo] = []
     subtitle_streams: List[SubtitleStreamInfo] = []
+    has_pgs_subtitles: bool = False
     chapters: List[Dict[str, Any]] = []
+
+    @model_validator(mode="after")
+    def _compute_has_pgs(self):
+        self.has_pgs_subtitles = bool(self.has_pgs_subtitles or any(s.is_pgs for s in self.subtitle_streams))
+        return self
 
 
 class JobConfig(RequestModel):
@@ -74,6 +105,10 @@ class JobConfig(RequestModel):
     selected_subtitle_stream: Optional[int] = None
     supplement_with_whisper: bool = False
     detect_onscreen_text: bool = False
+    ocr_source_mode: OcrSourceMode = "auto"
+    selected_pgs_stream: Optional[int] = None
+    pgs_forced_only: bool = False
+    pgs_ocr_mode: PgsOcrMode = "vision_batch"
     onscreen_sensitivity: int = Field(default=2, ge=1, le=3)
     allow_onscreen_overlap: bool = True
     onscreen_position: Optional[str] = None
@@ -177,6 +212,10 @@ class RerunStageRequest(RequestModel):
         default=True,
         description="Force AI Vision frame scanning even if an embedded forced track exists",
     )
+    ocr_source_mode: Optional[OcrSourceMode] = None
+    selected_pgs_stream: Optional[int] = None
+    pgs_forced_only: Optional[bool] = None
+    pgs_ocr_mode: Optional[PgsOcrMode] = None
     # Transcription options
     whisper_model: Optional[str] = None
     transcription_provider: Optional[str] = None
@@ -393,6 +432,8 @@ class JobResponse(BaseModel):
     warning_message: Optional[str] = None
     video_duration: Optional[float] = None
     audio_streams: List[AudioStreamInfo] = []
+    subtitle_streams: List[SubtitleStreamInfo] = []
+    has_pgs_subtitles: bool = False
     selected_audio_stream: int = 0
     transcription_provider: str = "faster_whisper"
     whisper_model: str = "medium"
@@ -410,6 +451,10 @@ class JobResponse(BaseModel):
     selected_subtitle_stream: Optional[int] = None
     supplement_with_whisper: bool = False
     detect_onscreen_text: bool = False
+    ocr_source_mode: str = "auto"
+    selected_pgs_stream: Optional[int] = None
+    pgs_forced_only: bool = False
+    pgs_ocr_mode: str = "vision_batch"
     onscreen_sensitivity: int = Field(default=2, ge=1, le=3)
     allow_onscreen_overlap: bool = True
     onscreen_position: Optional[str] = "top_center"
@@ -503,6 +548,7 @@ class SystemInfoResponse(BaseModel):
     transcription_providers: List[str] = ["faster_whisper", "whisperx"]
     whisperx_available: bool = False
     vocal_isolation_available: bool = False
+    pgs_local_ocr_available: bool = False
     whisper_default_model: str
     whisper_models: List[str] = []
     max_cps_warning: float = 20.0
