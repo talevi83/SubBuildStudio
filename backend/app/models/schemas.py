@@ -35,6 +35,8 @@ class SubtitleStreamInfo(BaseModel):
     default: bool = False
     is_forced: bool = False
     is_default: bool = False
+    hearing_impaired: bool = False
+    is_sdh: bool = False
     text_based: bool = True  # False for image subtitles (PGS/VobSub) which can't be parsed as text
     is_pgs: bool = False
 
@@ -48,6 +50,12 @@ class SubtitleStreamInfo(BaseModel):
         default_flag = bool(self.default or self.is_default)
         self.default = default_flag
         self.is_default = default_flag
+        title = (self.title or "").lower()
+        self.is_sdh = bool(
+            self.is_sdh
+            or self.hearing_impaired
+            or any(k in title for k in ("sdh", "hearing", "deaf", "(cc)", "[cc]"))
+        )
         is_pgs_codec = (self.codec_name or "").strip().lower() == "hdmv_pgs_subtitle"
         self.is_pgs = bool(self.is_pgs or is_pgs_codec)
         if self.is_pgs:
@@ -62,7 +70,11 @@ class SubtitleStreamInfo(BaseModel):
     @property
     def looks_sdh(self) -> bool:
         title = (self.title or "").lower()
-        return any(k in title for k in ("sdh", "hearing", "deaf", "(cc)", "[cc]"))
+        return bool(
+            self.is_sdh
+            or self.hearing_impaired
+            or any(k in title for k in ("sdh", "hearing", "deaf", "(cc)", "[cc]"))
+        )
 
 
 class ProbePathRequest(RequestModel):
@@ -80,11 +92,15 @@ class ProbeResponse(BaseModel):
     audio_streams: List[AudioStreamInfo] = []
     subtitle_streams: List[SubtitleStreamInfo] = []
     has_pgs_subtitles: bool = False
+    has_sdh_subtitles: bool = False
     chapters: List[Dict[str, Any]] = []
 
     @model_validator(mode="after")
     def _compute_has_pgs(self):
         self.has_pgs_subtitles = bool(self.has_pgs_subtitles or any(s.is_pgs for s in self.subtitle_streams))
+        self.has_sdh_subtitles = bool(
+            self.has_sdh_subtitles or any(s.looks_sdh and s.text_based for s in self.subtitle_streams)
+        )
         return self
 
 
@@ -434,6 +450,7 @@ class JobResponse(BaseModel):
     audio_streams: List[AudioStreamInfo] = []
     subtitle_streams: List[SubtitleStreamInfo] = []
     has_pgs_subtitles: bool = False
+    has_sdh_subtitles: bool = False
     selected_audio_stream: int = 0
     transcription_provider: str = "faster_whisper"
     whisper_model: str = "medium"

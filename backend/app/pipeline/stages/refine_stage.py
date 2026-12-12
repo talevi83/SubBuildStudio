@@ -58,6 +58,7 @@ class RefineStage(PipelineStage):
                     "translation_failed": False,
                     "segment_type": seg.get("segment_type", SegmentType.DIALOGUE.value),
                     "confidence": float(seg.get("confidence", 1.0)),
+                    **({"speaker": seg["speaker"]} if seg.get("speaker") else {}),
                 }
                 for i, seg in enumerate(ctx.embedded_dialogue_segments)
             ]
@@ -146,15 +147,63 @@ class RefineStage(PipelineStage):
                 visual_credit_spans=visual_spans,
             )
 
+        sdh_speakers_count = 0
+        sdh_turns = getattr(ctx, "sdh_speaker_turns", None) or []
+        if sdh_turns:
+            from app.pipeline.sdh_speakers import (
+                build_sdh_speaker_registry,
+                enrich_acoustic_speakers_with_sdh,
+                map_sdh_speakers_to_segments,
+            )
+
+            if getattr(ctx, "speakers", None) and getattr(ctx, "diarization_timeline", None):
+                enrich_acoustic_speakers_with_sdh(ctx.refined_segments, ctx.speakers, sdh_turns)
+                sdh_speakers_count = sum(
+                    1 for prof in ctx.speakers.values() if isinstance(prof, dict) and prof.get("source") == "sdh+acoustic"
+                )
+            else:
+                sdh_speakers, sdh_timeline = build_sdh_speaker_registry(sdh_turns)
+                strip_inline = bool(
+                    getattr(ctx, "embedded_subtitle_stream", None)
+                    and not ctx.embedded_subtitle_stream.looks_sdh
+                )
+                map_sdh_speakers_to_segments(
+                    ctx.refined_segments,
+                    sdh_timeline,
+                    strip_inline_labels=strip_inline,
+                )
+                ctx.speakers = sdh_speakers
+                ctx.diarization_timeline = sdh_timeline
+                sdh_speakers_count = len(sdh_speakers)
+        elif not getattr(ctx, "speakers", None):
+            from app.pipeline.sdh_speakers import extract_sdh_speakers_from_segments
+
+            inferred_speakers, inferred_timeline = extract_sdh_speakers_from_segments(
+                ctx.refined_segments,
+                strip_labels=True,
+            )
+            if inferred_speakers:
+                ctx.speakers = inferred_speakers
+                ctx.diarization_timeline = inferred_timeline
+                sdh_speakers_count = len(inferred_speakers)
+
         if getattr(ctx, "speakers", None):
             from app.pipeline.diarization import prune_unused_speakers
+            from app.pipeline.sdh_speakers import merge_sdh_speakers_into_glossary
 
             ctx.speakers = prune_unused_speakers(ctx.speakers, ctx.refined_segments)
+            if any(
+                isinstance(prof, dict) and prof.get("source") in ("sdh", "sdh+acoustic")
+                for prof in ctx.speakers.values()
+            ):
+                ctx.glossary = merge_sdh_speakers_into_glossary(ctx.glossary, ctx.speakers)
 
         if on_progress:
             extras = []
             if comms:
                 extras.append(f"{comms} radio/comms")
+            if sdh_speakers_count:
+                extras.append(f"{sdh_speakers_count} SDH speakers")
             if ctx.onscreen_segments:
                 extras.append(f"{len(ctx.onscreen_segments)} on-screen")
             if foreign:

@@ -271,6 +271,14 @@ async def extract_track_as_srt(video_path: str, stream: SubtitleStreamInfo) -> s
     return stdout.decode("utf-8", errors="ignore").replace("\ufeff", "").strip()
 
 
+async def extract_sdh_speaker_turns(video_path: str, stream: SubtitleStreamInfo) -> List[Any]:
+    """Extract an embedded text subtitle track and parse speaker-attributed SDH turns."""
+    from app.pipeline.sdh_speakers import parse_sdh_srt_speakers
+
+    srt_content = await extract_track_as_srt(video_path, stream)
+    return parse_sdh_srt_speakers(srt_content)
+
+
 async def extract_forced_track(video_path: str, stream: SubtitleStreamInfo) -> List[Dict[str, Any]]:
     """Convert one embedded subtitle stream to ON_SCREEN segment dicts via ffmpeg."""
     process = await asyncio.create_subprocess_exec(
@@ -325,7 +333,11 @@ async def extract_dialogue_track(
             end_ts = _ts(*g[4:])
             raw_text = "\n".join(lines[i + 1:])
             is_top = "{\\an8}" in raw_text or "\\an8" in raw_text
-            cleaned = clean_embedded_dialogue_text(raw_text, is_sdh=stream.looks_sdh)
+            cleaned = clean_embedded_dialogue_text(
+                raw_text,
+                is_sdh=stream.looks_sdh,
+                strip_speaker_labels=bool(stream.looks_sdh),
+            )
             if not cleaned:
                 continue
             if is_top:

@@ -60,22 +60,33 @@ def _format_speaker_info(speaker_id: Optional[str], speakers: Optional[Dict[str,
 def _sync_glossary_to_speakers(glossary: Optional[Dict[str, Any]], speakers: Optional[Dict[str, Any]]) -> None:
     if not glossary or not isinstance(speakers, dict) or not speakers:
         return
+    name_to_sid = {
+        str(prof.get("character_name") or "").strip().lower(): sid
+        for sid, prof in speakers.items()
+        if isinstance(prof, dict) and str(prof.get("character_name") or "").strip()
+    }
     for ch in glossary.get("characters") or []:
         if not isinstance(ch, dict):
             continue
+        ch_name = str(ch.get("name") or "").strip()
         sid = str(ch.get("speaker_id") or "").strip()
+        if (not sid or sid not in speakers) and ch_name:
+            matched_sid = name_to_sid.get(ch_name.lower())
+            if matched_sid:
+                sid = matched_sid
+                ch["speaker_id"] = sid
         if not sid or sid not in speakers or not isinstance(speakers[sid], dict):
             continue
         profile = speakers[sid]
         # Do not let a coarse glossary speaker_id overwrite a high/medium match to a different character
         matched_char = str(profile.get("character_name") or "").strip()
         matched_conf = str(profile.get("confidence") or "").strip().lower()
-        ch_name = str(ch.get("name") or "").strip()
         if matched_char and matched_conf in ("high", "medium") and ch_name and matched_char.lower() != ch_name.lower():
             continue
         cur_label = str(profile.get("label") or "").strip()
         new_label = str(ch.get("target_name") or ch.get("name") or "").strip()
-        if new_label and (not cur_label or _DEFAULT_SPEAKER_LABEL_RE.match(cur_label)):
+        is_sdh_source = profile.get("source") in ("sdh", "sdh+acoustic")
+        if new_label and (not cur_label or _DEFAULT_SPEAKER_LABEL_RE.match(cur_label) or (is_sdh_source and ch.get("target_name"))):
             profile["label"] = new_label
         ch_gender = str(ch.get("gender") or "").strip().lower()
         cur_gender = str(profile.get("gender") or "unknown").strip().lower()
@@ -499,9 +510,19 @@ class TranslateStage(PipelineStage):
         combined_context_notes = combine_context_notes(ctx.context_notes, getattr(ctx, "initial_prompt", None))
         user_glossary = parse_user_glossary(combined_context_notes)
 
+        def _is_untranslated_sdh_seed(g: Optional[Dict[str, Any]]) -> bool:
+            if not isinstance(g, dict) or not g.get("characters"):
+                return False
+            if g.get("summary") or g.get("terms") or g.get("register_notes"):
+                return False
+            chars = g.get("characters") or []
+            return all(isinstance(c, dict) and not str(c.get("target_name") or "").strip() for c in chars)
+
         try:
             known = merge_glossary(user_glossary, load_profile(ctx.glossary_profile))
-            if settings.gemini_glossary_pass and (ctx.glossary is None or ctx.rebuild_glossary):
+            if settings.gemini_glossary_pass and (
+                ctx.glossary is None or ctx.rebuild_glossary or _is_untranslated_sdh_seed(ctx.glossary)
+            ):
                 if on_progress:
                     await on_progress(2.0, None, None, "Analysing characters and terminology...", None)
                 extra = {"known_glossary": known} if known else {}
@@ -528,6 +549,11 @@ class TranslateStage(PipelineStage):
             elif ctx.glossary is not None and user_glossary:
                 ctx.glossary = merge_glossary(user_glossary, ctx.glossary)
 
+            from app.pipeline.sdh_speakers import merge_sdh_speakers_into_glossary
+
+            if getattr(ctx, "speakers", None):
+                ctx.glossary = merge_sdh_speakers_into_glossary(ctx.glossary, ctx.speakers)
+
             untrusted_speakers = _apply_diarization_guard(ctx)
             diarization_reliable = bool((ctx.diarization_quality or {}).get("reliable", True))
             _sync_glossary_to_speakers(ctx.glossary, getattr(ctx, "speakers", None))
@@ -536,12 +562,19 @@ class TranslateStage(PipelineStage):
                     from app.pipeline.diarization import prune_unused_speakers
                     from app.pipeline.speaker_match import match_speakers_to_characters
 
+                    all_sdh_resolved = all(
+                        isinstance(prof, dict)
+                        and prof.get("source") in ("sdh", "sdh+acoustic")
+                        and str(prof.get("character_name") or "").strip()
+                        and prof.get("confidence") == "high"
+                        for prof in ctx.speakers.values()
+                    )
                     await match_speakers_to_characters(
                         ctx.refined_segments,
                         ctx.speakers,
                         ctx.glossary,
                         target_language=target_lang,
-                        use_ai=(self._translator is None),
+                        use_ai=(self._translator is None and not all_sdh_resolved),
                         overwrite_manual=False,
                         auto_merge=True,
                         api_key_override=ctx.gemini_api_key_override,

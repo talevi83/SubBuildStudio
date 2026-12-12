@@ -120,6 +120,7 @@ async def probe_media_file(file_path: str) -> ProbeResponse:
             stream_index = int(raw_stream_idx) if raw_stream_idx is not None else None
             is_forced = bool(disposition.get("forced"))
             is_default = bool(disposition.get("default"))
+            is_hi = bool(disposition.get("hearing_impaired"))
             is_pgs = (codec or "").strip().lower() == "hdmv_pgs_subtitle"
             subtitle_streams.append(SubtitleStreamInfo(
                 index=subtitle_idx,
@@ -132,6 +133,7 @@ async def probe_media_file(file_path: str) -> ProbeResponse:
                 default=is_default,
                 is_forced=is_forced,
                 is_default=is_default,
+                hearing_impaired=is_hi,
                 text_based=(codec in TEXT_SUBTITLE_CODECS and not is_pgs),
                 is_pgs=is_pgs,
             ))
@@ -147,6 +149,7 @@ async def probe_media_file(file_path: str) -> ProbeResponse:
         audio_streams=audio_streams,
         subtitle_streams=subtitle_streams,
         has_pgs_subtitles=any(s.is_pgs for s in subtitle_streams),
+        has_sdh_subtitles=any(s.looks_sdh and s.text_based for s in subtitle_streams),
         chapters=chapters,
     )
 

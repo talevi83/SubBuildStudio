@@ -165,6 +165,44 @@ class AudioExtractionStage(PipelineStage):
     def name(self) -> str:
         return "EXTRACTING_AUDIO"
 
+    async def _load_sdh_speakers(self, ctx: PipelineContext) -> None:
+        """Non-fatally extract SDH speaker annotations from an embedded text subtitle track."""
+        if not ctx.subtitle_streams or getattr(ctx, "sdh_speaker_turns", None):
+            return
+        from app.pipeline.embedded_tracks import extract_sdh_speaker_turns
+        from app.pipeline.sdh_speakers import pick_sdh_track
+
+        candidates = []
+        sdh_track = pick_sdh_track(
+            ctx.subtitle_streams,
+            source_language=ctx.source_language,
+            audio_streams=ctx.audio_streams,
+            selected_audio_stream=ctx.selected_audio_stream,
+        )
+        if sdh_track is not None:
+            candidates.append(sdh_track)
+        emb = getattr(ctx, "embedded_subtitle_stream", None)
+        if emb is not None and getattr(emb, "text_based", False) and emb not in candidates:
+            candidates.append(emb)
+
+        for track in candidates:
+            try:
+                turns = await extract_sdh_speaker_turns(ctx.video_path, track)
+            except Exception as exc:
+                logger.warning(f"Could not inspect SDH speaker track #{track.index}: {exc}")
+                continue
+            if turns:
+                ctx.sdh_speaker_turns = turns
+                ctx.sdh_speakers_track_desc = (
+                    f"'{track.title}'" if track.title else f"track #{track.index} ({track.language})"
+                )
+                unique_names = len({t.speaker_name.lower() for t in turns})
+                logger.info(
+                    f"Loaded {len(turns)} SDH speaker turns ({unique_names} speakers) from "
+                    f"embedded track #{track.index}"
+                )
+                return
+
     async def execute(
         self,
         ctx: PipelineContext,
@@ -205,6 +243,7 @@ class AudioExtractionStage(PipelineStage):
                             ctx.detected_language = "en"
                         track_desc = f"'{track.title}'" if track.title else f"track #{track.index} ({track.language})"
                         if not ctx.supplement_with_whisper and not getattr(ctx, "enable_diarization", False):
+                            await self._load_sdh_speakers(ctx)
                             logger.info(
                                 f"Using embedded dialogue subtitle track #{track.index} "
                                 f"({track.title or track.language}, {len(dialogue_segs)} cues). "
@@ -226,6 +265,9 @@ class AudioExtractionStage(PipelineStage):
                             )
                 except Exception as e:
                     logger.warning(f"Could not extract embedded dialogue track #{track.index}: {e}")
+
+        if ctx.subtitle_streams and not ctx.sync_cues:
+            await self._load_sdh_speakers(ctx)
 
         is_sliced = getattr(ctx, "range_start", None) is not None or getattr(ctx, "range_end", None) is not None
         wav_name = f"{ctx.job_id}.slice.wav" if is_sliced else f"{ctx.job_id}.wav"

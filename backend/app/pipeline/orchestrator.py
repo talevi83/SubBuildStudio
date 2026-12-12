@@ -1204,8 +1204,13 @@ class PipelineOrchestrator:
                                 ctx.only_indices = new_indices
                         else:
                             self._adopt_user_edits(ctx.refined_segments)
-                    if ctx.speakers:
-                        self._update_job(speakers_json=json.dumps(ctx.speakers, ensure_ascii=False))
+                    if ctx.speakers or ctx.glossary is not None:
+                        refine_fields: Dict[str, Any] = {}
+                        if ctx.speakers:
+                            refine_fields["speakers_json"] = json.dumps(ctx.speakers, ensure_ascii=False)
+                        if ctx.glossary is not None:
+                            refine_fields["glossary_json"] = json.dumps(ctx.glossary, ensure_ascii=False)
+                        self._update_job(**refine_fields)
                     self._save_segments(ctx.refined_segments)
                     await self._broadcast({
                         "event": "SEGMENTS_REFINED",

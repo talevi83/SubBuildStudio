@@ -707,6 +707,11 @@ def assess_diarization(
     """
     reasons: List[str] = []
     profiles = speakers or {}
+    if profiles and all(
+        isinstance(prof, dict) and prof.get("source") in ("sdh", "sdh+acoustic") and not prof.get("voice_mixed")
+        for prof in profiles.values()
+    ):
+        return {"reliable": True, "untrusted": [], "reasons": [], "speakers": len(profiles)}
     seconds: Dict[str, float] = {}
     for t in timeline or ():
         sid = str(t.get("speaker") or "")
