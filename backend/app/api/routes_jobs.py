@@ -192,6 +192,7 @@ def _job_to_response(
         except Exception:
             pass
     has_pgs_subtitles = any(s.is_pgs for s in subtitle_streams)
+    has_sdh_subtitles = any(s.looks_sdh and s.text_based for s in subtitle_streams)
     glossary = None
     if job.glossary_json:
         try:
@@ -277,6 +278,7 @@ def _job_to_response(
         audio_streams=streams,
         subtitle_streams=subtitle_streams,
         has_pgs_subtitles=has_pgs_subtitles,
+        has_sdh_subtitles=has_sdh_subtitles,
         selected_audio_stream=job.selected_audio_stream,
         transcription_provider=getattr(job, "transcription_provider", "faster_whisper") or "faster_whisper",
         whisper_model=job.whisper_model,

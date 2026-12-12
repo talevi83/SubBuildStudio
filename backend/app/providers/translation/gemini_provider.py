@@ -626,12 +626,26 @@ class GeminiTranslator(BaseTranslator):
 
         user_glossary = parse_user_glossary(context_notes)
         has_speaker_tags = any(getattr(s, "speaker", None) for s in segments)
-        lines = [
-            f"{s.index}: "
-            + (f"[{s.speaker}] " if getattr(s, "speaker", None) else "")
-            + s.original_text.replace(chr(10), " ")
-            for s in segments
-        ]
+        has_named_sdh_tags = False
+        lines: List[str] = []
+        for s in segments:
+            sp_id = getattr(s, "speaker", None)
+            sp_info = (getattr(s, "speaker_info", None) or "").strip()
+            clean_line = s.original_text.replace(chr(10), " ")
+            if sp_id:
+                is_named = bool(sp_info) and sp_info != sp_id and not re.match(
+                    rf"^(?:{re.escape(sp_id)}\s*\()?Speaker \d+",
+                    sp_info,
+                    re.IGNORECASE,
+                )
+                if is_named:
+                    has_named_sdh_tags = True
+                    tag = sp_info if sp_info.startswith(f"{sp_id} ") else f"{sp_id} ({sp_info})"
+                    lines.append(f"{s.index}: [{tag}] {clean_line}")
+                else:
+                    lines.append(f"{s.index}: [{sp_id}] {clean_line}")
+            else:
+                lines.append(f"{s.index}: {clean_line}")
         transcript = self._sample_transcript_for_glossary(lines, _GLOSSARY_MAX_CHARS)
         notes = (
             f"\nUser-provided context / glossary / names (MUST be included and respected):\n{context_notes.strip()}\n"
@@ -643,6 +657,12 @@ class GeminiTranslator(BaseTranslator):
             if has_speaker_tags
             else ""
         )
+        if has_named_sdh_tags:
+            speaker_note += (
+                " When transcript lines start with [SPEAKER_XX (Name)] tags, those character names come from the embedded "
+                "SDH subtitle track — include EVERY named character in `characters` with their exact `speaker_id`, "
+                "locked target-language spelling, inferred `gender`, and role/personality `notes`."
+            )
         if is_same_language(source_lang, target_lang):
             system_prompt = (
                 f"You prepare subtitle proofreaders. Read the {target_lang} transcript of a video and produce "

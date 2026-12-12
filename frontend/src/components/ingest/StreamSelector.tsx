@@ -141,6 +141,9 @@ export const StreamSelector: React.FC = () => {
           <div className="flex flex-wrap gap-2">
             {subtitleStreams.map((s) => {
               const forced = s.forced || s.is_forced || /forced|signs/i.test(s.title || '');
+              const isSdh = Boolean(
+                s.is_sdh || s.hearing_impaired || /sdh|hearing|deaf|\(cc\)|\[cc\]/i.test(s.title || '')
+              );
               const isPgs = Boolean(s.is_pgs || s.codec_name === 'hdmv_pgs_subtitle');
               const subIdx = s.subtitle_index ?? s.index;
               const fullDialogue = s.text_based && !forced && !/commentary|director/i.test(s.title || '');
@@ -203,6 +206,11 @@ export const StreamSelector: React.FC = () => {
                     · {s.codec_name}
                   </span>
                   {forced && <strong className="ms-1">{t('streams.forced')}</strong>}
+                  {isSdh && !forced && (
+                    <span className="ms-1 px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-300 font-semibold text-[10px]">
+                      {t('streams.sdh')}
+                    </span>
+                  )}
                   {!s.text_based && <span className="ms-1 opacity-70">{t('streams.image')}</span>}
                   {(isSelectedTrack || isSelectedPgs) && <Check className="w-3 h-3 text-emerald-400 ms-0.5" />}
                 </button>

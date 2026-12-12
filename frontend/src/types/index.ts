@@ -57,6 +57,8 @@ export interface SubtitleStreamInfo {
   default: boolean;
   is_forced?: boolean;
   is_default?: boolean;
+  hearing_impaired?: boolean;
+  is_sdh?: boolean;
   text_based: boolean;
   is_pgs?: boolean;
 }
@@ -90,6 +92,7 @@ export interface ProbeResponse {
   audio_streams: AudioStreamInfo[];
   subtitle_streams?: SubtitleStreamInfo[];
   has_pgs_subtitles?: boolean;
+  has_sdh_subtitles?: boolean;
 }
 
 export interface WordTiming {
@@ -176,6 +179,7 @@ export interface Job {
   audio_streams: AudioStreamInfo[];
   subtitle_streams?: SubtitleStreamInfo[];
   has_pgs_subtitles?: boolean;
+  has_sdh_subtitles?: boolean;
   selected_audio_stream: number;
   transcription_provider?: TranscriptionProvider;
   whisper_model: string;

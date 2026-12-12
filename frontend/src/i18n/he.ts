@@ -173,6 +173,7 @@ export const he: Messages = {
     channels: 'ערוצים',
     subtitleTracks: 'ערוצי כתוביות מוטמעים',
     forced: 'FORCED',
+    sdh: 'SDH',
     image: '(תמונה)',
     textSubs: 'כתוביות טקסט',
     imageSubs: 'כתוביות תמונה (PGS/VobSub) — אי אפשר לקרוא אותן כטקסט',
@@ -294,6 +295,8 @@ export const he: Messages = {
     diarization: 'זיהוי דוברים אקוסטי (לפי חותמת קול)',
     diarizationDesc:
       'מזהה ומפריד דוברים מקומית לפי חותמת הקול (ללא טוקן חיצוני), כדי לשמור על מגדר עקבי בעברית גם בדיבור מחוץ לפריים.',
+    sdhSpeakersHint:
+      'זוהה ערוץ SDH מוטמע — שמות הדוברים ישמשו אוטומטית לזיהוי דוברים ולבניית מילון הדמויות.',
     highSpeechSensitivityTitle: 'רגישות דיבור גבוהה (תפיסת לחישות)',
     highSpeechSensitivityDesc:
       'מרכך את סינון השקט כדי לתפוס לחישות, דיבור חלש או משפטים שנבלעים במוזיקת רקע חזקה.',

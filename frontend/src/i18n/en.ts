@@ -171,6 +171,7 @@ export const en = {
     channels: 'Channels',
     subtitleTracks: 'Embedded subtitle tracks',
     forced: 'FORCED',
+    sdh: 'SDH',
     image: '(image)',
     textSubs: 'Text subtitles',
     imageSubs: "Image subtitles (PGS/VobSub) — can't be read as text",
@@ -292,6 +293,8 @@ export const en = {
     diarization: 'Acoustic Speaker Diarization (Voice ID)',
     diarizationDesc:
       'Identifies and separates voices (Speaker 1, Speaker 2…) locally via voiceprints so grammatical gender stays consistent — even off-screen.',
+    sdhSpeakersHint:
+      'Embedded SDH track detected — speaker names will automatically enrich speaker ID and build the character glossary.',
     highSpeechSensitivityTitle: 'High Speech Sensitivity (Catch Whispers)',
     highSpeechSensitivityDesc:
       'Relaxes voice activity thresholds to catch quiet whispers, rapid speech, and dialogue over loud background music.',

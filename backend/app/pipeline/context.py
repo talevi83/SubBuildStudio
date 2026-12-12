@@ -90,6 +90,9 @@ class PipelineContext:
     # Embedded full dialogue subtitle track extracted from video container (skips Whisper transcription)
     embedded_dialogue_segments: List[Dict[str, Any]] = field(default_factory=list)
     embedded_subtitle_stream: Optional[SubtitleStreamInfo] = None
+    # Embedded SDH speaker turns (e.g. "JOHN: ...") used to enrich speaker ID and character glossary
+    sdh_speaker_turns: List[Any] = field(default_factory=list)
+    sdh_speakers_track_desc: Optional[str] = None
     # ON_SCREEN segments from forced tracks / frame OCR, merged into the timeline by RefineStage
     onscreen_segments: List[Dict[str, Any]] = field(default_factory=list)
     # Passages spoken in another language (or speech Whisper produced nothing for):

@@ -122,6 +122,15 @@ export const PipelineConfig: React.FC = () => {
     (s) => s.is_pgs || s.codec_name === 'hdmv_pgs_subtitle'
   );
   const hasPgsSubtitles = Boolean(probeResult?.has_pgs_subtitles || pgsTracks.length > 0);
+  const hasSdhSubtitles = Boolean(
+    probeResult?.has_sdh_subtitles ||
+      (probeResult?.subtitle_streams || []).some(
+        (s) =>
+          s.text_based &&
+          !(s.forced || s.is_forced || /forced|signs/i.test(s.title || '')) &&
+          (s.is_sdh || s.hearing_impaired || /sdh|hearing|deaf|\(cc\)|\[cc\]/i.test(s.title || ''))
+      )
+  );
   const effectiveOcrSource: 'pgs' | 'video_frames' = hasPgsSubtitles
     ? pipelineConfig.ocr_source_mode === 'video_frames'
       ? 'video_frames'
@@ -918,6 +927,13 @@ export const PipelineConfig: React.FC = () => {
           checked={!!pipelineConfig.enable_diarization}
           onChange={(v) => updatePipelineConfig({ enable_diarization: v })}
           testId="toggle-diarization"
+          note={
+            hasSdhSubtitles ? (
+              <span className="text-emerald-300" data-testid="sdh-speakers-hint">
+                {t('config.sdhSpeakersHint')}
+              </span>
+            ) : null
+          }
         />
         <FeatureToggle
           icon="📺"
