@@ -11,13 +11,22 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from app.models.db_models import SegmentType
+from app.pipeline.credits_detect import is_explicit_credit_text, is_stinger_narrative_card
 
 logger = logging.getLogger(__name__)
 
 _ONSCREEN_BUFFER = 1.0    # seconds added after the last frame a text was seen in
 _ONSCREEN_MIN_DURATION = 3.0
+_ONSCREEN_MAX_DURATION = 10.0
 _TAG_MAX_CHARS = 6               # a lone short word ("EAGLE", "LIVE") is a HUD/callsign label, not a title
 _TAG_MAX_UPPER = 12              # a lone ALL-CAPS word ("VULTURE") is a callsign even when longer
+_ONE_WORD_NOISE_WORDS = frozenset({
+    "ok", "okay", "alright", "fine", "good", "great", "right", "sure",
+    "yes", "no", "yeah", "yep", "nope", "hey", "hi", "hello", "bye",
+    "wait", "stop", "go", "run", "done", "ready", "sorry", "thanks",
+    "please", "well", "hmm", "huh", "wow", "oh", "ah", "uh", "um",
+    "בסדר", "טוב", "כן", "לא", "אוקיי", "היי", "ביי", "רגע", "חכה", "עצור",
+})
 
 
 def format_onscreen_text(text: str) -> str:
@@ -51,6 +60,7 @@ class FrameDetection:
     time: float
     text: str
     until: Optional[float] = None  # last moment the same picture was on screen
+    confidence: float = 1.0
 
 
 def _norm(text: str) -> str:
@@ -102,18 +112,24 @@ def merge_frame_detections(
     repeat_window: float = 0.0,
     file_name: str = "",
     sensitivity: int = 2,
+    max_duration: Optional[float] = _ONSCREEN_MAX_DURATION,
+    min_confidence: float = 0.65,
+    one_word_min_confidence: float = 0.85,
+    skip_end_credits: bool = True,
+    credit_spans: Sequence[tuple[float, float]] = (),
 ) -> List[Dict[str, Any]]:
     """
     Collapse consecutive frames showing the same text into one ON_SCREEN segment:
     start = first appearance, end = last appearance (+ static run) + buffer, at least
-    min_duration long, text in brackets. Slight OCR variations ("One Week Later" vs
-    "One week later...") count as the same text.
+    min_duration long, capped by `max_duration` for ON_SCREEN overlays, text in brackets.
+    Slight OCR variations ("One Week Later" vs "One week later...") count as the same text.
 
     For narrative titles (not burned-in subtitles) `drop_tags` discards lone short words
-    (HUD labels, unit callsigns), random document boilerplate, and the show's own title logo,
-    and `repeat_window` keeps a sign that was already shown from being repeated when the
-    camera returns to it shortly after.
+    (HUD labels, unit callsigns, filler noise), random document boilerplate, and the show's
+    own title logo, `skip_end_credits` drops credit-roll overlays, and `repeat_window` keeps
+    a sign that was already shown from being repeated when the camera returns to it shortly after.
     """
+    is_onscreen = segment_type == SegmentType.ON_SCREEN.value
     max_gap = frame_interval * 2.5
     groups: List[Dict[str, Any]] = []
     for det in sorted(detections, key=lambda d: d.time):
@@ -121,9 +137,29 @@ def merge_frame_detections(
             continue
         if not re.search(r"[^\W\d_]", det.text):
             continue  # bare numbers / clocks ("151", "00:35") are not readable text
+        conf = float(getattr(det, "confidence", 1.0) if getattr(det, "confidence", None) is not None else 1.0)
+        if is_onscreen and conf < min_confidence:
+            logger.info(f"On-screen text at {det.time:.1f}s dropped (low confidence {conf:.2f}): {det.text.strip()!r}")
+            continue
+        if (
+            is_onscreen
+            and skip_end_credits
+            and not is_stinger_narrative_card(det.text)
+            and (
+                is_explicit_credit_text(det.text)
+                or any(s - 0.5 <= det.time <= e + 0.5 for s, e in (credit_spans or ()))
+            )
+        ):
+            logger.info(f"On-screen text at {det.time:.1f}s dropped as end-credits overlay: {det.text.strip()!r}")
+            continue
         if drop_tags and (
             _is_tag(det.text, sensitivity=sensitivity)
-            or _is_unwanted_onscreen(det.text, file_name=file_name, sensitivity=sensitivity)
+            or _is_unwanted_onscreen(
+                det.text,
+                file_name=file_name,
+                sensitivity=sensitivity,
+                skip_end_credits=skip_end_credits,
+            )
         ):
             logger.info(f"On-screen text at {det.time:.1f}s dropped as non-narrative/label: {det.text.strip()!r}")
             continue
@@ -136,9 +172,17 @@ def merge_frame_detections(
                 match = g
                 break
         if match is None:
-            groups.append({"start": det.time, "last": last_seen, "text": det.text.strip()})
+            groups.append({
+                "start": det.time,
+                "last": last_seen,
+                "text": det.text.strip(),
+                "count": 1,
+                "max_conf": conf,
+            })
         else:
             match["last"] = max(match["last"], last_seen)
+            match["count"] += 1
+            match["max_conf"] = max(match["max_conf"], conf)
             # Keep the longest (most complete) reading of the text
             if len(det.text.strip()) > len(match["text"]):
                 match["text"] = det.text.strip()
@@ -146,6 +190,24 @@ def merge_frame_detections(
     segments = []
     shown: List[Dict[str, Any]] = []
     for idx, g in enumerate(groups):
+        if drop_tags and is_onscreen:
+            clean_words = g["text"].strip("[]").split()
+            if len(clean_words) == 1 and not any(c.isdigit() for c in clean_words[0]):
+                norm_word = _norm(clean_words[0])
+                if norm_word in _ONE_WORD_NOISE_WORDS and (g["count"] == 1 or g["max_conf"] < 0.95):
+                    logger.info(f"On-screen 1-word noise at {g['start']:.1f}s dropped: {g['text']!r}")
+                    continue
+                is_single_unconfirmed = g["count"] == 1 and (g["last"] - g["start"]) < frame_interval
+                if is_single_unconfirmed and g["max_conf"] < one_word_min_confidence:
+                    logger.info(
+                        f"Isolated 1-word overlay at {g['start']:.1f}s dropped (conf={g['max_conf']:.2f}): {g['text']!r}"
+                    )
+                    continue
+                if g["count"] >= 2 and g["max_conf"] < 0.75:
+                    logger.info(
+                        f"Low-confidence 1-word overlay at {g['start']:.1f}s dropped (conf={g['max_conf']:.2f}): {g['text']!r}"
+                    )
+                    continue
         if repeat_window and any(
             g["start"] - p["start"] <= repeat_window and _same_text(p["text"], g["text"]) for p in shown
         ):
@@ -153,9 +215,11 @@ def merge_frame_detections(
             continue
         shown.append(g)
         clean_len = len(re.sub(r"[\s\[\]]+", "", g["text"]))
-        reading_time = max(min_duration, clean_len / 15.0) if segment_type == SegmentType.ON_SCREEN.value else min_duration
+        reading_time = max(min_duration, clean_len / 15.0) if is_onscreen else min_duration
         end = max(g["last"] + buffer, g["start"] + reading_time)
-        if segment_type == SegmentType.ON_SCREEN.value and idx + 1 < len(groups):
+        if is_onscreen and max_duration is not None and max_duration > 0:
+            end = min(end, g["start"] + max_duration)
+        if is_onscreen and idx + 1 < len(groups):
             nxt_start = groups[idx + 1]["start"]
             if nxt_start > g["start"] and end > nxt_start:
                 end = max(g["start"] + 0.5, nxt_start - 0.084)
@@ -164,7 +228,7 @@ def merge_frame_detections(
             end,
             g["text"],
             bracket=bracket,
-            min_duration=min_duration if segment_type == SegmentType.ON_SCREEN.value else 0.5,
+            min_duration=min_duration if is_onscreen else 0.5,
         )
         seg["segment_type"] = segment_type
         if seg["original_text"]:
@@ -176,16 +240,18 @@ def _is_tag(text: str, sensitivity: int = 2) -> bool:
     """One short word with no digits: a HUD label or callsign rather than a title card.
     An ALL-CAPS single word ("VULTURE") is a callsign even when a bit longer; a capitalized
     one ("Siberia") may be a location title and is kept."""
-    if sensitivity >= 3:
-        return False
-    words = text.split()
+    words = text.strip("[]").split()
     if len(words) != 1 or any(c.isdigit() for c in words[0]):
         return False
     bare = _norm(words[0])
-    if len(bare) <= _TAG_MAX_CHARS:
+    if bare in _ONE_WORD_NOISE_WORDS and sensitivity < 3:
         return True
+    if sensitivity >= 3:
+        return False
     if sensitivity == 2:
         return len(bare) <= 5
+    if len(bare) <= _TAG_MAX_CHARS:
+        return True
     return words[0].isupper() and len(bare) <= _TAG_MAX_UPPER
 
 
@@ -221,10 +287,16 @@ def _series_stem_norm(file_name: str) -> str:
     return _norm(head)
 
 
-def _is_unwanted_onscreen(text: str, kind: str = "", file_name: str = "", sensitivity: int = 2) -> bool:
+def _is_unwanted_onscreen(
+    text: str,
+    kind: str = "",
+    file_name: str = "",
+    sensitivity: int = 2,
+    skip_end_credits: bool = True,
+) -> bool:
     """
-    Return True if `text` looks like random document/form boilerplate, an overly long
-    document dump, or the show's own main title card rather than narrative titles,
+    Return True if `text` looks like random document/form boilerplate, end credits, an overly
+    long document dump, or the show's own main title card rather than narrative titles,
     speaker identification chyrons, or viewer-intended messages (like phone texts).
     """
     k = (kind or "").strip().lower()
@@ -239,6 +311,8 @@ def _is_unwanted_onscreen(text: str, kind: str = "", file_name: str = "", sensit
 
     clean = text.strip().strip("[]").strip()
     if not clean:
+        return True
+    if skip_end_credits and not is_stinger_narrative_card(clean) and is_explicit_credit_text(clean):
         return True
     if sensitivity < 3 and _DOCUMENT_BOILERPLATE.search(clean):
         return True

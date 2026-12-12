@@ -617,6 +617,7 @@ class TranslateStage(PipelineStage):
                     addressee_segments,
                     speakers_now,
                     (ctx.glossary or {}).get("characters"),
+                    terms=(ctx.glossary or {}).get("terms"),
                 )
             except Exception as exc:
                 logger.debug(f"Addressee inference skipped: {exc}")

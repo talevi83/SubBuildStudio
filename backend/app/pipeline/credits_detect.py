@@ -304,22 +304,37 @@ _EXPLICIT_CREDIT_TEXT_RE = re.compile(
       | \bedited\s+by\b
       | \bfilm\s+editor\b
       | \b(original\s+)?music\s+(composed\s+)?by\b
+      | \bmusic\s+supervisor\b
       | \bscore\s+by\b
-      | \bcasting\s+by\b
+      | \bcasting\s+(by|director)\b
       | \bcostume\s+design(er)?\b
-      | \bvisual\s+effects\b
+      | \bvisual\s+effects(\s+(by|supervisor))?\b
       | \bspecial\s+effects\b
       | \bsound\s+(designer|re[\s\-]?recording|mixer|supervisor|editor)\b
       | \bstunt\s+coordinator\b
+      | \bstunts?\s+by\b
+      | \bsecond\s+unit\b
       | \bunit\s+production\s+manager\b
+      | \bexecutive\s+in\s+charge\b
       | \b(first|second)\s+assistant\s+director\b
       | \bart\s+director\b
       | \bset\s+decorator\b
-      | \bmake[\s\-]?up\s+department\b
+      | \bcolorist\b
+      | \b(hair|makeup|make[\s\-]?up)\s+(by|department)\b
+      | \b(co[\s\-]?)?starring\b
+      | \bguest\s+starring\b
+      | \bspecial\s+thanks\b
+      | \btranslated\s+by\b
       | \bin\s+association\s+with\b
       | \ba\s+[\w\s]{2,25}\s+production\b
       | \bdistributed\s+by\b
       | \b(subtitles?|subtitled|captions?|captioned|synced|resync|transcribed|encoded|ripped)\s+(and\s+corrected\s+)?by\b
+      | בוים\s+על\s+ידי
+      | הופק\s+על\s+ידי
+      | נכתב\s+על\s+ידי
+      | תורגם\s+על\s+ידי
+      | תרגום\s*:
+      | כתוביות\s*:
       | \bopensubtitles\b
       | \baddic7ed\b
       | \bsubscene\b
@@ -392,6 +407,32 @@ def is_stinger_narrative_card(text: str) -> bool:
     return bool(_NARRATIVE_STINGER_CARD_RE.search(clean))
 
 
+_CAST_HEADER_RE = re.compile(
+    r"^\s*(?:main\s+cast|cast|credits|end\s+credits|guest\s+starring|co-?starring|starring|featuring)\s*(?:[:\-—\n]|$)",
+    re.IGNORECASE,
+)
+_CAST_ROLE_LINE_RE = re.compile(
+    r"^\s*[A-Z][A-Za-z.'\-]+(?:\s+[A-Z][A-Za-z.'\-]+){1,3}\s+(?:as|\.{2,}|—)\s+[A-Z][A-Za-z0-9 .'\-]+\s*$"
+)
+_PERSON_NAME_LINE_RE = re.compile(r"^\s*[A-Z][A-Za-z.'\-]+(?:\s+[A-Z][A-Za-z.'\-]+){1,3}\s*$")
+
+
+def is_credit_cast_list(text: str) -> bool:
+    """Return True if `text` looks like a cast or crew credit list card."""
+    if not text or not text.strip() or is_stinger_narrative_card(text):
+        return False
+    clean = _strip_brackets(text)
+    if not clean:
+        return False
+    lines = [ln.strip() for ln in re.split(r"[\n—]+", clean) if ln.strip()]
+    if len(lines) >= 2 and _CAST_HEADER_RE.match(lines[0]):
+        if sum(1 for ln in lines[1:] if _PERSON_NAME_LINE_RE.match(ln) or _CAST_ROLE_LINE_RE.match(ln)) >= 1:
+            return True
+    if sum(1 for ln in lines if _CAST_ROLE_LINE_RE.match(ln)) >= 2:
+        return True
+    return False
+
+
 def is_explicit_credit_text(text: str) -> bool:
     """
     Return True if `text` is an unmistakable cast/crew credit, subtitle vendor tag,
@@ -402,7 +443,7 @@ def is_explicit_credit_text(text: str) -> bool:
     if is_stinger_narrative_card(text):
         return False
     clean = _strip_brackets(text)
-    if _EXPLICIT_CREDIT_TEXT_RE.search(clean) or _TAIL_HALLUCINATION_RE.match(clean):
+    if _EXPLICIT_CREDIT_TEXT_RE.search(clean) or _TAIL_HALLUCINATION_RE.match(clean) or is_credit_cast_list(clean):
         return True
     return False
 

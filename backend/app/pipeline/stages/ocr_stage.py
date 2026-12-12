@@ -38,7 +38,13 @@ from app.pipeline.frame_sampling import (
     sample_subtitle_crops,
     select_frames,
 )
-from app.pipeline.onscreen_merge import FrameDetection, _same_text, make_onscreen_segment, merge_frame_detections
+from app.pipeline.onscreen_merge import (
+    _ONSCREEN_MAX_DURATION,
+    FrameDetection,
+    _same_text,
+    make_onscreen_segment,
+    merge_frame_detections,
+)
 from app.pipeline.onscreen_vision import SUBTITLE_INSTRUCTION, _gemini_detect, get_vision_system_instruction
 from app.pipeline.pgs_ocr import is_local_pgs_ocr_available, run_pgs_ocr
 from app.pipeline.pgs_parser import extract_pgs_sup, parse_pgs_sup, pick_pgs_track
@@ -271,9 +277,14 @@ class OnScreenTextStage(PipelineStage):
                 and not pgs_track.looks_forced
             )
 
+            skip_credits = getattr(ctx, "skip_end_credits", True)
+            if skip_credits:
+                from app.pipeline.credits_detect import is_explicit_credit_text, is_stinger_narrative_card
+
             for cue in merged_cues:
                 start_s = round(cue.start_time, 3)
                 end_s = round(max(cue.end_time, cue.start_time + 0.5), 3)
+                capped_end_s = min(end_s, round(start_s + _ONSCREEN_MAX_DURATION, 3))
                 if has_spoken:
                     mid = (start_s + end_s) / 2.0
                     if any(span["start"] <= mid <= span["end"] for span in ctx.foreign_spans):
@@ -288,8 +299,10 @@ class OnScreenTextStage(PipelineStage):
                     )
                     if is_dup:
                         continue
+                    if skip_credits and is_explicit_credit_text(cue.text) and not is_stinger_narrative_card(cue.text):
+                        continue
                     ctx.onscreen_segments.append(
-                        make_onscreen_segment(start_s, end_s, cue.text, bracket=False, min_duration=0.5)
+                        make_onscreen_segment(start_s, capped_end_s, cue.text, bracket=False, min_duration=0.5)
                     )
                 elif use_as_dialogue and cue.position == "bottom":
                     ctx.embedded_dialogue_segments.append({
@@ -303,8 +316,10 @@ class OnScreenTextStage(PipelineStage):
                         "confidence": 1.0,
                     })
                 else:
+                    if skip_credits and is_explicit_credit_text(cue.text) and not is_stinger_narrative_card(cue.text):
+                        continue
                     ctx.onscreen_segments.append(
-                        make_onscreen_segment(start_s, end_s, cue.text, bracket=False, min_duration=0.5)
+                        make_onscreen_segment(start_s, capped_end_s, cue.text, bracket=False, min_duration=0.5)
                     )
 
             ctx.onscreen_segments.sort(key=lambda s: s["start_time"])
@@ -403,6 +418,7 @@ class OnScreenTextStage(PipelineStage):
                             sensitivity=sensitivity,
                             provider="google" if self._client_factory else app_settings.vision.provider,
                             key_id=None if self._client_factory else app_settings.vision.key_id,
+                            skip_end_credits=getattr(ctx, "skip_end_credits", True),
                         ))
                         break
                     except Exception as e:
@@ -502,8 +518,9 @@ class OnScreenTextStage(PipelineStage):
             or not ctx.duration
             or float(ctx.range_end) >= float(ctx.duration) - 30.0
         )
+        credit_spans: list[tuple[float, float]] = []
         if getattr(ctx, "skip_end_credits", True) and near_end and not is_sliced:
-            from app.pipeline.credits_detect import detect_visual_credit_spans, filter_frames_for_credits
+            from app.pipeline.credits_detect import detect_visual_credit_spans, filter_frames_for_credits, parse_chapter_spans
 
             thumbs_file = out_dir / "thumbs.raw"
             thumbs_bytes = thumbs_file.read_bytes() if thumbs_file.exists() else b""
@@ -513,6 +530,8 @@ class OnScreenTextStage(PipelineStage):
                 settings.onscreen_frame_interval,
                 ctx.duration or 0.0,
             )
+            chapter_credits, _ = parse_chapter_spans(chapters, ctx.duration or 0.0)
+            credit_spans = list(chapter_credits) + list(ctx.visual_credit_spans)
             frames, _ = filter_frames_for_credits(
                 frames,
                 ctx.duration or 0.0,
@@ -594,6 +613,8 @@ class OnScreenTextStage(PipelineStage):
             repeat_window=_ONSCREEN_REPEAT_WINDOW,
             file_name=ctx.file_name or "",
             sensitivity=sensitivity,
+            skip_end_credits=getattr(ctx, "skip_end_credits", True),
+            credit_spans=credit_spans,
         )
         dialogue_list = ctx.embedded_dialogue_segments or [
             {"start_time": s.start_time, "end_time": s.end_time, "original_text": s.text}
