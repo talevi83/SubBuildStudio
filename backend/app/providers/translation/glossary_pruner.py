@@ -82,9 +82,9 @@ def _term_matches(term: Dict[str, Any], window_cf: str, window_tokens: Optional[
         return True
     if window_tokens:
         for tok in re.findall(r"[^\W_]+", src_cf):
+            if len(tok) >= 3 and tok in window_tokens:
+                return True
             if len(tok) >= 4:
-                if tok in window_tokens:
-                    return True
                 stem = tok.rstrip("s")
                 if len(stem) >= 4 and any(wt.startswith(stem) for wt in window_tokens):
                     return True

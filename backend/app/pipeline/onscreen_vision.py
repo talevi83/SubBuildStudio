@@ -109,6 +109,7 @@ async def _gemini_detect(
     sensitivity: int = 2,
     provider: str = "google",
     key_id: Optional[str] = None,
+    skip_end_credits: bool = True,
 ) -> List[FrameDetection]:
     from pydantic import BaseModel, Field
 
@@ -118,6 +119,12 @@ async def _gemini_detect(
         kind: str = Field(
             default="other",
             description="chyron | time_jump | location | date_time | title_card | text_message | screen_message | sign | hud | document | other",
+        )
+        confidence: float = Field(
+            default=1.0,
+            ge=0.0,
+            le=1.0,
+            description="Confidence 0.0-1.0 that this is a clear, deliberate viewer-facing overlay.",
         )
 
     class OnScreenBatch(BaseModel):
@@ -181,10 +188,20 @@ async def _gemini_detect(
     parsed = OnScreenBatch.model_validate_json(response_text)
     out = []
     for d in parsed.detections:
-        if stage == "onscreen" and _is_unwanted_onscreen(d.text, d.kind, sensitivity=sensitivity):
+        if stage == "onscreen" and _is_unwanted_onscreen(
+            d.text,
+            d.kind,
+            sensitivity=sensitivity,
+            skip_end_credits=skip_end_credits,
+        ):
             logger.info(f"On-screen detection at {d.timestamp:.1f}s ignored ({d.kind}): {d.text!r}")
             continue
         # Snap to the nearest real frame in this batch (models occasionally round timestamps)
         frame = min(batch, key=lambda f: abs(f.time - d.timestamp))
-        out.append(FrameDetection(time=frame.time, text=d.text, until=frame.static_until))
+        out.append(FrameDetection(
+            time=frame.time,
+            text=d.text,
+            until=frame.static_until,
+            confidence=float(getattr(d, "confidence", 1.0)),
+        ))
     return out

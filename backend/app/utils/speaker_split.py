@@ -321,7 +321,7 @@ def _format_turns_in_single_block(turns: List[str], original_text: str, max_char
     if is_genuine_dual:
         t0 = " ".join(turns[0].split())
         t1 = " ".join(turns[1].split())
-        if len(t0) + 2 <= max_chars_per_line and len(t1) + 2 <= max_chars_per_line:
+        if t0 and t1:
             return f"- {t0}\n- {t1}"
     joined = " ".join(" ".join(t.split()) for t in turns if t.strip())
     return format_balanced_lines(joined, max_chars_per_line=max_chars_per_line)
@@ -347,6 +347,18 @@ def split_dual_speaker_segment(
     if translated:
         header, trans_turns = extract_speaker_turns(translated)
         orig_header, _ = extract_speaker_turns(original)
+        if len(trans_turns) < 2 and header is None and orig_header is None:
+            from app.providers.translation.postprocess import (
+                has_dual_speaker_lines,
+                has_preserved_dual_speakers,
+                repair_dual_speaker_translation,
+            )
+
+            if has_dual_speaker_lines(original):
+                repaired, _ = repair_dual_speaker_translation(original, translated)
+                if has_preserved_dual_speakers(repaired):
+                    translated = repaired
+                    header, trans_turns = extract_speaker_turns(translated)
         if (
             len(trans_turns) >= 2
             and header is None
