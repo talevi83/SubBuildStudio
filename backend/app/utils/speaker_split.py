@@ -282,6 +282,7 @@ def _can_time_slice_turns(
     end_time: float,
     turns: List[str],
     original_text: str = "",
+    min_turn_duration: Optional[float] = None,
 ) -> bool:
     """True when `turns` represent real multi-speaker dialogue long enough to time-slice safely.
 
@@ -293,6 +294,15 @@ def _can_time_slice_turns(
         return False
     duration = float(end_time) - float(start_time)
     if duration < 0.9 * k:
+        return False
+    # Every slice must reach the minimum subtitle duration; otherwise the sub-second children are
+    # glued back together (unhyphenated) by `merge_subsecond_cues` after translation.
+    if min_turn_duration is None:
+        from app.core.config import settings
+
+        min_turn_duration = float(settings.min_subtitle_duration)
+    timings = allocate_turn_timings(float(start_time), float(end_time), turns)
+    if any((et - st) + 1e-6 < min_turn_duration for st, et in timings):
         return False
     for turn in turns:
         flat = " ".join(strip_directional_marks(turn).split())
@@ -310,6 +320,21 @@ def _can_time_slice_turns(
         if len(orig_explicit_turns) < 2 and len(orig_sents) < 2 and len(clean_orig.split()) <= 5:
             return False
     return True
+
+
+def _keeps_source_dialogue_block(original_text: str, turns: List[str], max_chars_per_line: int) -> bool:
+    """True when the source cue itself is a two-line `- ` dialogue and each translated turn fits on one line.
+
+    Such cues stay one subtitle with two hyphenated lines (the source subtitler's own layout)
+    instead of being time-sliced into separate single-speaker cues.
+    """
+    if len(turns) != 2:
+        return False
+    from app.providers.translation.postprocess import has_dual_speaker_lines
+
+    if not has_dual_speaker_lines(original_text):
+        return False
+    return all(0 < len(" ".join(strip_directional_marks(t).split())) + 2 <= max_chars_per_line for t in turns)
 
 
 def _format_turns_in_single_block(turns: List[str], original_text: str, max_chars_per_line: int) -> str:
@@ -363,7 +388,10 @@ def split_dual_speaker_segment(
             len(trans_turns) >= 2
             and header is None
             and orig_header is None
-            and not _can_time_slice_turns(float(seg["start_time"]), float(seg["end_time"]), trans_turns, original)
+            and (
+                _keeps_source_dialogue_block(original, trans_turns, max_chars_per_line)
+                or not _can_time_slice_turns(float(seg["start_time"]), float(seg["end_time"]), trans_turns, original)
+            )
         ):
             kept = dict(seg)
             kept["translated_text"] = _format_turns_in_single_block(trans_turns, original, max_chars_per_line)

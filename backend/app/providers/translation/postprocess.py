@@ -192,6 +192,27 @@ def repair_dual_speaker_translation(source_text: str, translated_text: str) -> T
     return clean_trans, True
 
 
+def enforce_dual_speaker_lines(segments: Sequence[Any]) -> int:
+    """Final safety net: re-split translations that lost the `- ` turns of a dual-speaker source cue.
+
+    Runs after every post-translation split/merge step, so a later layout pass can never silently
+    drop the hyphens. Returns the number of segments repaired.
+    """
+    repaired_count = 0
+    for seg in segments or ():
+        if (_get_seg_field(seg, "segment_type") or "DIALOGUE") == "ON_SCREEN":
+            continue
+        orig = _get_seg_field(seg, "original_text", "") or ""
+        trans = _get_seg_field(seg, "translated_text")
+        if not trans or not has_dual_speaker_lines(orig) or has_preserved_dual_speakers(trans):
+            continue
+        repaired, _ = repair_dual_speaker_translation(orig, trans)
+        if has_preserved_dual_speakers(repaired):
+            _set_seg_field(seg, "translated_text", repaired)
+            repaired_count += 1
+    return repaired_count
+
+
 # ---------------------------------------------------------------------
 # Echoed speaker-label stripping
 # ---------------------------------------------------------------------
@@ -583,7 +604,167 @@ def normalize_glossary_terms(
                 if replaced:
                     break
 
+    if rtl_target:
+        out = normalize_locked_transliterations(out, glossary)
     return out
+
+
+def _locked_transliterations(glossary: Optional[Dict[str, Any]]) -> List[str]:
+    """Single-word Hebrew glossary renderings that transliterate their Latin source (e.g. Megatron -> מגטרון)."""
+    canon: List[str] = []
+    for src, tgt in _collect_glossary_pairs(glossary):
+        tgt_clean = tgt.strip()
+        if " " in tgt_clean or len(tgt_clean) < 4 or not re.fullmatch(r"[\u0590-\u05FF\"'׳״\-]+", tgt_clean):
+            continue
+        if not re.fullmatch(r"[A-Za-z][A-Za-z'\-]+", src.strip()):
+            continue
+        tgt_skel = _hebrew_consonant_skeleton(tgt_clean, strip_plural_suffix=False)
+        src_skel = _latin_to_hebrew_skeleton(src, strip_plural_s=False)
+        if len(tgt_skel) >= 4 and _skeleton_similarity(tgt_skel, src_skel) >= 0.8:
+            canon.append(tgt_clean)
+    return canon
+
+
+def normalize_locked_transliterations(translated_text: str, glossary: Optional[Dict[str, Any]]) -> str:
+    """Snap near-duplicate Hebrew spellings of a locked transliterated name onto the locked spelling.
+
+    Source-independent (catches a slip even when the line never names the entity in English), but
+    strict: the variant must share the full consonant skeleton with the locked spelling and differ only
+    by confusable letters / matres lectionis (`מגתרון` -> `מגטרון`, `למגתרון` -> `למגטרון`).
+    """
+    clean = translated_text or ""
+    if not clean or not glossary:
+        return clean
+    canonicals = _locked_transliterations(glossary)
+    if not canonicals:
+        return clean
+    locked_set = set(canonicals)
+    out = clean
+    for canonical in canonicals:
+        canon_skel = _hebrew_consonant_skeleton(canonical, strip_plural_suffix=False)
+        hits: List[Tuple[int, int, str]] = []
+        for m in _TARGET_TOKEN_RE.finditer(out):
+            tok = m.group(1)
+            for pref, stem in _hebrew_prefix_candidates(tok):
+                if stem == canonical or stem in locked_set or len(stem) < 4:
+                    if stem == canonical:
+                        break
+                    continue
+                if _hebrew_consonant_skeleton(stem, strip_plural_suffix=False) != canon_skel:
+                    continue
+                if _weighted_edit_distance(stem, canonical) <= 1.0:
+                    hits.append((m.start(), m.end(), f"{pref}{canonical}"))
+                    break
+        for start, end, repl in sorted(hits, key=lambda h: h[0], reverse=True):
+            out = _replace_span(out, start, end, repl)
+    return out
+
+
+# ---------------------------------------------------------------------
+# Acronym policy (CIA vs סי-איי-איי)
+# ---------------------------------------------------------------------
+
+_HEBREW_LETTER_NAMES: Dict[str, Tuple[str, ...]] = {
+    "A": ("איי", "אי"), "B": ("בי",), "C": ("סי",), "D": ("די",), "E": ("אי",),
+    "F": ("אף",), "G": ("ג'י", "ג׳י", "גי"), "H": ("אייץ'", "אייץ׳", "אייץ", "אייטש"),
+    "I": ("איי", "אי"), "J": ("ג'יי", "ג׳יי", "ג'י", "ג׳י"), "K": ("קיי", "קי"), "L": ("אל",),
+    "M": ("אם",), "N": ("אן",), "O": ("או",), "P": ("פי",), "Q": ("קיו",), "R": ("אר",),
+    "S": ("אס",), "T": ("טי",), "U": ("יו",), "V": ("וי",), "W": ("דאבליו", "דאבל-יו"),
+    "X": ("אקס",), "Y": ("וואי",), "Z": ("זי", "זד"),
+}
+_ACRONYM_RE = re.compile(r"(?<![A-Za-z])([A-Z]{2,5})(?![A-Za-z])")
+_ACRONYM_STOPLIST = frozenset({"OK", "TV", "AM", "PM", "II", "III", "IV", "VI", "VII", "XI", "XL", "USA"})
+_HEB_PREFIX_GROUP = r"(?P<pref>[הובלמכש]{0,2})"
+
+
+def _spelled_acronym_re(acronym: str) -> re.Pattern:
+    parts = ["(?:" + "|".join(re.escape(n) for n in sorted(_HEBREW_LETTER_NAMES[ch], key=len, reverse=True)) + ")" for ch in acronym]
+    body = r"[\-\s.־]".join(parts)
+    return re.compile(rf"(?<![\u0590-\u05FF]){_HEB_PREFIX_GROUP}-?(?P<form>{body})(?![\u0590-\u05FF'׳])")
+
+
+def _latin_acronym_re(acronym: str) -> re.Pattern:
+    return re.compile(rf"(?:(?<![\u0590-\u05FF])(?P<pref>[הובלמכש]{{1,2}})-?)?(?<![A-Za-z]){re.escape(acronym)}(?![A-Za-z])")
+
+
+def _is_shouted_line(text: str) -> bool:
+    letters = re.findall(r"[A-Za-z]", text or "")
+    return len(letters) >= 8 and sum(1 for c in letters if c.isupper()) / len(letters) > 0.6
+
+
+def _source_acronyms(text: str) -> List[str]:
+    if _is_shouted_line(text):
+        return []
+    found = []
+    for m in _ACRONYM_RE.finditer(text or ""):
+        ac = m.group(1)
+        if ac not in _ACRONYM_STOPLIST and all(c in _HEBREW_LETTER_NAMES for c in ac) and ac not in found:
+            found.append(ac)
+    return found
+
+
+def _glossary_acronym_policy(acronym: str, glossary: Optional[Dict[str, Any]]) -> Optional[str]:
+    for src, tgt in _collect_glossary_pairs(glossary) + [
+        (str(t.get("source") or "").strip(), str(t.get("translation") or "").strip())
+        for t in ((glossary or {}).get("terms") or []) if isinstance(t, dict)
+    ]:
+        if src == acronym and tgt:
+            return tgt
+    return None
+
+
+def _normalize_acronyms(segments: Sequence[Any], glossary: Optional[Dict[str, Any]], apply_rtl: bool) -> set[int]:
+    """Use one acronym form for the whole film: the glossary's, else the majority form."""
+    by_acronym: Dict[str, List[int]] = {}
+    for idx, seg in enumerate(segments):
+        if not _get_seg_field(seg, "translated_text"):
+            continue
+        for ac in _source_acronyms(_get_seg_field(seg, "original_text", "") or ""):
+            by_acronym.setdefault(ac, []).append(idx)
+
+    updated: set[int] = set()
+    for ac, idxs in by_acronym.items():
+        latin_re = _latin_acronym_re(ac)
+        spelled_re = _spelled_acronym_re(ac)
+        counts: Counter[str] = Counter()
+        first_seen: Dict[str, int] = {}
+        for idx in idxs:
+            trans = strip_directional_marks(_get_seg_field(segments[idx], "translated_text") or "")
+            for m in latin_re.finditer(trans):
+                counts["latin"] += 1
+                first_seen.setdefault("latin", len(first_seen))
+            for m in spelled_re.finditer(trans):
+                form = m.group("form")
+                counts[form] += 1
+                first_seen.setdefault(form, len(first_seen))
+
+        policy = _glossary_acronym_policy(ac, glossary)
+        if policy is not None:
+            canonical_kind = "latin" if policy == ac else "hebrew"
+            hebrew_form = policy if canonical_kind == "hebrew" else None
+        else:
+            if len(counts) < 2:
+                continue
+            latin_n = counts.get("latin", 0)
+            heb_forms = {k: v for k, v in counts.items() if k != "latin"}
+            heb_n = sum(heb_forms.values())
+            best_heb = max(heb_forms, key=lambda k: (heb_forms[k], -first_seen[k])) if heb_forms else None
+            if latin_n > heb_n or (latin_n == heb_n and first_seen.get("latin", 99) < min(first_seen[k] for k in heb_forms)):
+                canonical_kind, hebrew_form = "latin", None
+            else:
+                canonical_kind, hebrew_form = "hebrew", best_heb
+
+        for idx in idxs:
+            trans = strip_directional_marks(_get_seg_field(segments[idx], "translated_text") or "")
+            if canonical_kind == "latin":
+                fixed = spelled_re.sub(lambda m: f"{m.group('pref')}-{ac}" if m.group("pref") else ac, trans)
+            else:
+                fixed = latin_re.sub(lambda m: f"{m.group('pref') or ''}{hebrew_form}", trans)
+                fixed = spelled_re.sub(lambda m: f"{m.group('pref')}{hebrew_form}", fixed)
+            if fixed != trans:
+                _set_seg_field(segments[idx], "translated_text", apply_rtl_fix(fixed) if apply_rtl else fixed)
+                updated.add(idx)
+    return updated
 
 
 def _get_seg_field(seg: Any, key: str, default: Any = None) -> Any:
@@ -624,6 +805,9 @@ def enforce_cross_chunk_consistency(
 
     if not rtl_target:
         return len(updated_indices)
+
+    # Pass 1b: one acronym form for the whole film (glossary policy, else majority)
+    updated_indices |= _normalize_acronyms(segments, glossary, apply_rtl)
 
     # Pass 2: unify recurring capitalized Latin nouns not already locked in `glossary`
     glossary_sources = {src.casefold() for src, _ in _collect_glossary_pairs(glossary)}
