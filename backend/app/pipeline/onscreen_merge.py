@@ -28,6 +28,21 @@ _ONE_WORD_NOISE_WORDS = frozenset({
     "בסדר", "טוב", "כן", "לא", "אוקיי", "היי", "ביי", "רגע", "חכה", "עצור",
 })
 
+# Lone interface/status words flashed on screens mid-action ("APPROVED", "ERROR"): kept only when
+# stable across several frames with very high confidence.
+_ONE_WORD_UI_STATUS_WORDS = frozenset({
+    "approved", "approve", "confirmed", "confirm", "accepted", "accept", "denied", "granted",
+    "access", "error", "warning", "alert", "alarm", "loading", "connecting", "connected",
+    "disconnected", "locked", "unlocked", "online", "offline", "login", "logout", "password",
+    "verified", "verify", "complete", "completed", "success", "failed", "failure", "pending",
+    "processing", "searching", "scanning", "uploading", "downloading", "sending", "sent",
+    "delivered", "calling", "incoming", "outgoing", "enter", "cancel", "submit", "select",
+    "start", "pause", "record", "recording", "armed", "disarmed", "target", "match", "analyzing",
+    "אישור", "מאושר", "אושר", "מאשר", "גישה", "נדחה", "שגיאה", "אזהרה", "התראה", "טוען",
+    "מתחבר", "מחובר", "נעול", "סיסמה", "הושלם", "נכשל", "ממתין", "סורק", "שולח", "נשלח",
+    "מתקשר", "הקלטה", "מטרה", "התאמה",
+})
+
 
 def format_onscreen_text(text: str) -> str:
     """'One week later...' -> '[One week later...]'; multi-line cards joined with an em dash."""
@@ -114,7 +129,7 @@ def merge_frame_detections(
     sensitivity: int = 2,
     max_duration: Optional[float] = _ONSCREEN_MAX_DURATION,
     min_confidence: float = 0.65,
-    one_word_min_confidence: float = 0.85,
+    one_word_min_confidence: float = 0.9,
     skip_end_credits: bool = True,
     credit_spans: Sequence[tuple[float, float]] = (),
 ) -> List[Dict[str, Any]]:
@@ -196,6 +211,9 @@ def merge_frame_detections(
                 norm_word = _norm(clean_words[0])
                 if norm_word in _ONE_WORD_NOISE_WORDS and (g["count"] == 1 or g["max_conf"] < 0.95):
                     logger.info(f"On-screen 1-word noise at {g['start']:.1f}s dropped: {g['text']!r}")
+                    continue
+                if norm_word in _ONE_WORD_UI_STATUS_WORDS and not (g["count"] >= 2 and g["max_conf"] >= 0.95):
+                    logger.info(f"On-screen 1-word interface/status text at {g['start']:.1f}s dropped: {g['text']!r}")
                     continue
                 is_single_unconfirmed = g["count"] == 1 and (g["last"] - g["start"]) < frame_interval
                 if is_single_unconfirmed and g["max_conf"] < one_word_min_confidence:

@@ -145,8 +145,9 @@ def format_glossary(glossary: Optional[Dict[str, Any]]) -> str:
         "### LOCKED TERMINOLOGY & CHARACTER GLOSSARY (MANDATORY — 100% CONSISTENCY REQUIRED)",
         "Use these exact target-language spellings, titles, genders, and translations in EVERY scene and batch from start to finish. "
         "Never invent alternate transliterations, drift spelling mid-film, or switch between transliteration and literal translation across chunks. "
-        "If speech recognition phonetically distorted a listed character name or domain term in `original_text`, render the locked glossary entry rather than "
-        "transliterating the ASR mishearing literally.",
+        "Apply an entry only where `original_text` actually names it (or an obvious ASR mishearing of that name); never replace a plain pronoun "
+        "or noun (\"you\", \"they\", \"we\", \"guys\") with a glossary name.",
+        "Character gender (M/F) is fixed for the whole film: use it for that character's own 1st-person forms when they speak and for 2nd-person forms when they are addressed.",
     ]
     if glossary.get("summary"):
         lines.append(f"Summary: {glossary['summary']}")
@@ -300,6 +301,7 @@ Polish the `target_batch` {target_lang} ASR transcript into clean, broadcast-rea
      - **Context-Sensitive Exclamations & Slang:** *"Come on!"* → **"קדימה! / בוא/בואי/בואו!"** in action or urging scenes (use **"נו, באמת / די כבר"** ONLY for sarcasm/disbelief). Translate figurative slang and banter by meaning rather than word-for-word (e.g. *"grease monkeys"* → **"מכונאים / חבר׳ה מהמוסך"**, never *"קופי גריז"*; *"fun meetings"* → natural Hebrew like **"פגישות כיפיות"**).
    - **Genre, Era & Register Fidelity:** Match phrasing to the genre and historical period established in the glossary/context. In historical or period dramas, use authentic, natural elevated/period Hebrew and avoid modern Israeli street slang anachronisms ("אחי", "סבבה", "יאללה"); in contemporary dialogue, preserve authentic spoken register, humor, and uncensored equivalents matching each character's voice.
    - **Gender & Plurality Resolution (`speaker` vs. `addressee`):** English "you" or gender-neutral verbs must match the **addressee (listener)**, NOT the speaker! Use `speaker`'s gender **ONLY** for 1st-person self-reference ("אני חושב/חושבת", "אני מוכן/מוכנה"). Use `addressee`'s gender and number (or infer the listener from vocatives and adjacent lines in `previous_context`/`target_batch`/`lookahead_context`) for **all 2nd-person forms** ("אתה / את / אתם / אתן", imperatives, adjectives — e.g. a female speaker talking to a man uses feminine 1st-person "אני הולכת" and masculine 2nd-person "אתה בא?"; addressing a named character plus a group such as *"Optimus, Autobots, you alive?"* or `group (plural)` MUST use plural **"אתם חיים?"**). Non-human/robot/alien characters keep their locked glossary gender consistently across the entire film. Use clean modern Israeli spelling (כתיב מלא תקני) with full intra-clause gender/number agreement.
+   - **2nd-Person Plural:** *"you all" / "all of you" / "you guys" / "you both" / "both of you"* address the listeners — keep 2nd person ("אתם/אתן", "כולכם", "שניכם"), never 3rd person ("כולם", "שניהם"): *"You all think..."* → **"כולכם חושבים..."**, *"invite you both"* → **"להזמין את שניכם"**.
    - **Locked Proper Nouns, Recurring Titles & Terms:** Render every character name, recurring title/epithet (e.g., occupational or noble forms of address), place name, and historical/technical term strictly according to the Locked Glossary across all batches, correcting obvious ASR phonetic mishearings back to the locked spelling.
    - **On-screen titles & speaker chyrons (`segment_type` = "ON_SCREEN", or any line wrapped in `[...]`):** translate concisely as an official Hebrew broadcast screen title and keep the square brackets, e.g. `[One week later...]` → `[שבוע לאחר מכן...]`, `[Damascus, Syria]` → `[דמשק, סוריה]`, `[DR. JAN FRANCKE — INTERNATIONAL GPR EXPERT]` → `[ד״ר יאן פרנקה — מומחה בינלאומי ל-GPR]`. Write dates/times the way Israeli broadcasters do.{chyron_sdh_note}
    - **Radio & military comms (`segment_type` = "COMMS", or military/radio terminology in any line):** use authentic IDF/tactical Hebrew radio phrasing, short and clipped, e.g. "Copy that" → "קיבלתי" / "רות", "Over" → "עבור", "Over and out" → "סוף", "Roger" → "רות", "Say again" → "חזור", "Sitrep" → "דו"ח מצב", "Do you copy?" → "שומע?". Keep callsigns as transliterated names.
@@ -366,6 +368,7 @@ Translate the `target_batch` subtitle segments into natural, idiomatic, spoken {
      - `addressee_guess` (given instead of `addressee` when the listener is likely but not confirmed): follow it unless the line itself or the adjacent dialogue clearly points to a different listener.
      - When neither is tagged on a line, infer who the speaker is talking to from vocative names/titles in the line, who spoke immediately before (`previous_context` / earlier in `target_batch`), and who replies immediately after (`target_batch` / `lookahead_context`).
      - **Stay consistent inside a conversation:** keep the same listener gender/number across consecutive lines of one exchange and never flip between masculine and feminine "you" without a reason in the dialogue. When the listener truly cannot be determined, prefer a natural phrasing that avoids gender-marked 2nd-person forms if one exists.
+     - **Vocatives & two-line cues:** a name called out in the line ("Tessa! Break the glass!") is the listener — use that character's glossary gender. In a `- ...\\n- ...` cue the second line is the other person's reply, so speaker and listener swap between the two lines.
 {addressee_form_rule}
 5. **Segment Types (`segment_type`):**
    - "DIALOGUE": normal speech.
@@ -703,8 +706,9 @@ class GeminiTranslator(BaseTranslator):
                 f"`gender` ('male', 'female', 'mixed group', or 'unknown' carefully inferred from dialogue context, pronouns, "
                 f"names, and honorific titles such as my lord, sir, father, husband, king, priest, son, brother vs lady, madam, "
                 f"mother, wife, queen), and `notes` on role, register, and any suspected ASR mishearings in the transcript.\n"
-                f"2. `terms`: recurring places, estates, factions, teams, species, brands/products, recurring nicknames, ranks, call signs, and historical/period/domain/technical "
-                f"terms (e.g. 'Domesday', 'Corpus Christi') — decide once between transliteration vs. semantic translation and lock one canonical {target_lang} rendering.\n"
+                f"2. `terms`: recurring places, estates, factions, teams, species, brands/products, recurring nicknames, ranks, call signs, acronyms, and historical/period/domain/technical "
+                f"terms (e.g. 'Domesday', 'Corpus Christi') — decide once between transliteration vs. semantic translation and lock one canonical {target_lang} rendering "
+                f"(a recurring nickname keeps one rendering even when it differs from the character's name; an acronym such as 'CIA' is either kept in Latin letters or spelled once, never both).\n"
                 f"3. `summary` & `register_notes`: genre, historical setting/era, tone, and idiomatic register guidance.\n"
                 f"Include every proper name, title, and term provided in the user's notes. Only include what the transcript "
                 f"or user notes support; mark gender 'unknown' when unsure."

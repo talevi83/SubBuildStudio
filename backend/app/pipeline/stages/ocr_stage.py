@@ -188,6 +188,7 @@ class OnScreenTextStage(PipelineStage):
                     return
 
             if await self._run_pgs_ocr(ctx, pgs_track, client, pgs_mode, progress):
+                self._drop_end_credits(ctx)
                 total_pgs = len(ctx.onscreen_segments) + len(ctx.embedded_dialogue_segments)
                 await progress(
                     100.0,
@@ -198,11 +199,21 @@ class OnScreenTextStage(PipelineStage):
 
         used_forced = await self._narrative_text(ctx, client, progress)
         await self._foreign_subtitles(ctx, client, progress, used_forced)
+        self._drop_end_credits(ctx)
         await progress(
             100.0,
             f"Found {len(ctx.onscreen_segments)} on-screen captions"
             + (f" and {len(ctx.foreign_ocr_segments)} subtitles for foreign speech" if ctx.foreign_spans else ""),
         )
+
+    @staticmethod
+    def _drop_end_credits(ctx: PipelineContext) -> None:
+        """Final end-credit sweep over every on-screen source (vision scan, PGS, forced track)."""
+        if not getattr(ctx, "skip_end_credits", True) or not ctx.onscreen_segments:
+            return
+        from app.pipeline.credits_detect import drop_end_credit_onscreen
+
+        ctx.onscreen_segments, _ = drop_end_credit_onscreen(ctx.onscreen_segments, ctx.duration or None)
 
     # -- embedded PGS (.sup) subtitle OCR -----------------------------------------
 

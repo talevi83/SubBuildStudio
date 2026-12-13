@@ -433,6 +433,63 @@ def is_credit_cast_list(text: str) -> bool:
     return False
 
 
+# Looser credit wording, trusted only near the end of the video: OCR misreads of "<Role> by"
+# ("Dlrected bv"), Hebrew/Arabic credit lines (including a source credit already translated).
+_END_CREDIT_FUZZY_RE = re.compile(
+    r"""(
+        ^\W*(?:[A-Za-z]{3,15}\s+){0,2}[A-Za-z]{3,15}\s+b[yv]\b
+      | (?:בוים|בוימה|הופק|נכתב|תורגם|תורגמו|תורגמה|סונכרן|עובד)\s+(?:על\s*ידי|בידי|ע["״]י)
+      | ^\W*(?:בימוי|תסריט|הפקה|הפקת|תרגום|כתוביות|סנכרון|מוזיקה|צילום|עריכה|ליהוק|שחקנים)\W*$
+      | ^\W*(?:בימוי|תסריט|הפקה|תרגום|כתוביות|סנכרון)\s*[:\-—]
+      | ترجم | تعديل\s+التوقيت | مزامنة | إخراج | سيناريو | بطولة | إنتاج
+    )""",
+    re.IGNORECASE | re.VERBOSE,
+)
+
+
+def is_end_credit_cue(text: str, start_time: float, duration: Optional[float]) -> bool:
+    """True if an on-screen cue is end-credit text.
+
+    Explicit credits are dropped anywhere; looser patterns (OCR misreads, Hebrew/Arabic credit
+    lines) only inside the tail of the video (the last 4 minutes, or 5% for long videos).
+    """
+    if not text or not text.strip() or is_stinger_narrative_card(text):
+        return False
+    if is_explicit_credit_text(text):
+        return True
+    if not duration or duration <= 0:
+        return False
+    tail = max(240.0, 0.05 * float(duration))
+    if float(start_time) < float(duration) - tail:
+        return False
+    clean = _strip_brackets(text)
+    return len(clean.split()) <= 8 and bool(_END_CREDIT_FUZZY_RE.search(clean))
+
+
+def drop_end_credit_onscreen(
+    segments: List[Dict[str, Any]],
+    duration: Optional[float],
+    field: str = "original_text",
+) -> Tuple[List[Dict[str, Any]], int]:
+    """Remove ON_SCREEN segments whose `field` text is end-credit text. Returns `(kept, dropped_count)`.
+
+    Runs on every on-screen cue that reaches translation, whether it came from a fresh OCR scan, an
+    earlier run's stored segments, a forced subtitle track or another subtitle source.
+    """
+    eff_duration = duration or max((float(s.get("end_time") or 0.0) for s in segments), default=0.0)
+    kept: List[Dict[str, Any]] = []
+    dropped = 0
+    for seg in segments:
+        if (seg.get("segment_type") or "DIALOGUE") == "ON_SCREEN" and is_end_credit_cue(
+            seg.get(field) or "", float(seg.get("start_time") or 0.0), eff_duration
+        ):
+            logger.info(f"End-credit on-screen cue at {float(seg.get('start_time') or 0.0):.1f}s dropped: {seg.get(field)!r}")
+            dropped += 1
+            continue
+        kept.append(seg)
+    return kept, dropped
+
+
 def is_explicit_credit_text(text: str) -> bool:
     """
     Return True if `text` is an unmistakable cast/crew credit, subtitle vendor tag,
