@@ -43,6 +43,7 @@ export const en = {
     QUEUED: 'Queued',
     PROBING: 'Probing',
     EXTRACTING_AUDIO: 'Extracting audio',
+    DUAL_SOURCE_SYNC: 'Aligning embedded EN + AR subtitles',
     VOCAL_ISOLATION: 'Isolating vocals',
     TRANSCRIBING: 'Transcribing',
     DIARIZING: 'Detecting speakers',
@@ -313,7 +314,29 @@ export const en = {
     autoSaveSrtTitle: 'Auto-save subtitles next to each video when finished',
     autoSaveSrtDescription:
       'Automatically writes Episode.<lang>.srt (with RTL fix) into each video\'s original folder upon job completion.',
+    dualSourceTitle: 'Embedded Dual-Source Sync (EN + AR)',
+    dualSourceDescription:
+      'Aligns embedded English and Arabic (or RU/PL/ES/FR) subtitle tracks, uses the paired track as a grammatical gender anchor, detects anchor-only on-screen titles, and skips redundant Whisper/Vision passes.',
+    dualSourceModeTitle: 'Workflow & Embedded Subtitle Sources',
+    dualSourceModeSubtitlesFirst: 'Smart Embedded Subtitles First',
+    dualSourceModeDirectAsr: 'Direct Audio Transcription',
+    dualSourceModeDescSubtitles:
+      'Uses embedded subtitle tracks in the file (EN + AR or RU/PL/ES/FR gender anchor), skips unnecessary audio extraction, and runs WhisperX only if needed.',
+    dualSourceModeDescAsr: 'Transcribes speech directly from audio with WhisperX / Faster-Whisper.',
+    dualSourceFallbackOrderLabel: 'Gender / Secondary Language Priority',
+    dualSourceSmartAsrFallbackTitle: 'Smart ASR Fallback (Run Whisper only if subtitles have low coverage or gaps)',
+    dualSourceSmartAsrFallbackDesc:
+      'Extracts audio only if needed and targets only missing or low-coverage segments.',
+    dualSourceEnLabel: 'Optional local .en.srt',
+    dualSourceArLabel: 'Optional local .ar.srt',
+    dualSourceClear: 'Clear',
+    dualSourceLoaded: 'Loaded',
+    dualSourceEmbeddedPriorityNote:
+      'Embedded subtitles detected in file ({name}) — will be aligned locally first, with Whisper used only as fallback.',
+    whisperFallbackModeNote:
+      'In "Smart Embedded Subtitles First" mode, the Whisper and audio settings below run automatically as a fallback only if embedded subtitles are missing or need gap completion.',
     sectionAll: 'All Sections',
+    sectionWorkflow: 'Workflow & Sources',
     sectionTranscription: 'Transcription & Audio',
     sectionTranslation: 'Translation & Cost',
     launch: 'Launch Subtitling Pipeline',
@@ -357,6 +380,7 @@ export const en = {
   stages: {
     PROBING: 'Probe Streams',
     EXTRACTING_AUDIO: 'Extract Audio',
+    DUAL_SOURCE_SYNC: 'Dual-Source (EN+AR)',
     VOCAL_ISOLATION: 'Audio Conditioning',
     TRANSCRIBING: 'Transcribe (Whisper)',
     DIARIZING: 'Speaker Diarization',

@@ -40,6 +40,7 @@ const RERUNNABLE_STAGES = new Set<JobStatus>([
 const ALL_STAGES: ReadonlyArray<{ key: JobStatus; icon: React.ComponentType<{ className?: string }> }> = [
   { key: 'PROBING', icon: Search },
   { key: 'EXTRACTING_AUDIO', icon: Music },
+  { key: 'DUAL_SOURCE_SYNC', icon: Languages },
   { key: 'VOCAL_ISOLATION', icon: Sparkles },
   { key: 'TRANSCRIBING', icon: Mic },
   { key: 'DIARIZING', icon: Users },
@@ -71,6 +72,7 @@ export const LivePipelineBar: React.FC = () => {
   // A post-completion re-run (Retranslate or Run Stage) keeps existing saved segments on the job
   const hasSavedSegments = activeJob.segments.some((s) => Boolean(s.id));
   const isSync = activeJob.job_kind === 'sync';
+  const hasDualSource = Boolean(activeJob.enable_dual_source_pivot) || status === 'DUAL_SOURCE_SYNC';
   const canRerunStages = !isRunning && !isSync && (isCompleted || hasSavedSegments);
   const hasAudioConditioning =
     Boolean(activeJob.vocal_isolation) ||
@@ -79,6 +81,7 @@ export const LivePipelineBar: React.FC = () => {
     activeJob.comms_boost_mode === 'auto';
   const stages = ALL_STAGES.filter(
     (s) =>
+      (s.key !== 'DUAL_SOURCE_SYNC' || hasDualSource) &&
       (s.key !== 'VOCAL_ISOLATION' || hasAudioConditioning || status === 'VOCAL_ISOLATION') &&
       (isSync
         ? s.key !== 'DIARIZING' && s.key !== 'REFINING' && s.key !== 'TRANSLATING'

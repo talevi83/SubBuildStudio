@@ -64,6 +64,11 @@ const DEFAULT_CONFIG: JobConfig = {
   gemini_api_key_override: '',
   initial_prompt: '',
   context_notes: '',
+  enable_dual_source_pivot: false,
+  dual_source_en_srt: null,
+  dual_source_ar_srt: null,
+  dual_source_fallback_languages: ['ar', 'ru', 'pl', 'es', 'fr'],
+  dual_source_smart_asr_fallback: true,
 };
 
 /** Extra languages are sent only when the project is translated, and never its own target again. */
@@ -82,6 +87,9 @@ function loadSavedConfig(): Partial<JobConfig> {
     delete parsed.gemini_model;
     // The series belongs to one video, never a default for the next one (older versions saved it)
     delete parsed.glossary_profile;
+    // Raw SRT overrides belong only to a single submission
+    delete parsed.dual_source_en_srt;
+    delete parsed.dual_source_ar_srt;
     return parsed;
   } catch {
     return {};
@@ -98,6 +106,8 @@ function saveConfig(config: JobConfig) {
       initial_prompt: _prompt,
       context_notes: _notes,
       glossary_profile: _series,
+      dual_source_en_srt: _dsEn,
+      dual_source_ar_srt: _dsAr,
       ...rest
     } = config;
     localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(rest));
@@ -927,11 +937,38 @@ export const useJobStore = create<JobState>((set, get) => {
     },
 
     createAndStartJob: async () => {
-      const { batchProbes, probeResult, pipelineConfig, ingestMode, syncFile, syncLanguage, syncUseGemini } = get();
+      const { batchProbes, probeResult, pipelineConfig, ingestMode, syncFile, syncLanguage, syncUseGemini, systemInfo } = get();
       const targets = batchProbes.length > 0 ? batchProbes : probeResult ? [probeResult] : [];
       if (targets.length === 0) return null;
       const syncing = ingestMode === 'sync';
       if (syncing && !syncFile) return null;
+      const dualSourceAllowed = Boolean(systemInfo?.dual_source_pivot_enabled);
+      const buildDualSourceFields = (target: typeof targets[number]) => {
+        const targetHasEmbeddedSubs = (target.subtitle_streams ?? []).some((s) => s.text_based);
+        const hasManualSrt = Boolean(pipelineConfig.dual_source_en_srt) || Boolean(pipelineConfig.dual_source_ar_srt);
+        const useDualSource =
+          dualSourceAllowed &&
+          !syncing &&
+          Boolean(pipelineConfig.enable_dual_source_pivot) &&
+          (targetHasEmbeddedSubs || hasManualSrt);
+        if (!useDualSource) {
+          return {
+            enable_dual_source_pivot: false,
+            dual_source_en_srt: undefined,
+            dual_source_ar_srt: undefined,
+            dual_source_fallback_languages: undefined,
+            dual_source_smart_asr_fallback: undefined,
+          };
+        }
+        return {
+          enable_dual_source_pivot: true,
+          dual_source_en_srt: pipelineConfig.dual_source_en_srt || undefined,
+          dual_source_ar_srt: pipelineConfig.dual_source_ar_srt || undefined,
+          dual_source_fallback_languages:
+            pipelineConfig.dual_source_fallback_languages || ['ar', 'ru', 'pl', 'es', 'fr'],
+          dual_source_smart_asr_fallback: pipelineConfig.dual_source_smart_asr_fallback !== false,
+        };
+      };
 
       if (targets.length > 1 && !syncing) {
         const createdJobs: Job[] = [];
@@ -940,6 +977,7 @@ export const useJobStore = create<JobState>((set, get) => {
           for (const target of targets) {
             const job = await api.createJob({
               ...pipelineConfig,
+              ...buildDualSourceFields(target),
               extra_target_languages: extraLanguagesToSend(pipelineConfig),
               gemini_api_key_override: pipelineConfig.gemini_api_key_override || undefined,
               auto_save_srt: !target.is_upload && Boolean(pipelineConfig.auto_save_srt),
@@ -954,7 +992,12 @@ export const useJobStore = create<JobState>((set, get) => {
             jobs: [...[...createdJobs].reverse(), ...state.jobs],
             batchProbes: [],
             probeResult: null,
-            pipelineConfig: { ...state.pipelineConfig, gemini_api_key_override: '' },
+            pipelineConfig: {
+              ...state.pipelineConfig,
+              gemini_api_key_override: '',
+              dual_source_en_srt: null,
+              dual_source_ar_srt: null,
+            },
             isLoading: false,
             selectedSegmentIndex: null,
             seekRequest: null,
@@ -983,6 +1026,7 @@ export const useJobStore = create<JobState>((set, get) => {
         set({ isLoading: true, error: null });
         const newJob = await api.createJob({
           ...pipelineConfig,
+          ...buildDualSourceFields(target),
           extra_target_languages: syncing ? [] : extraLanguagesToSend(pipelineConfig),
           gemini_api_key_override: pipelineConfig.gemini_api_key_override || undefined,
           auto_save_srt: !target.is_upload && Boolean(pipelineConfig.auto_save_srt),
@@ -1003,7 +1047,12 @@ export const useJobStore = create<JobState>((set, get) => {
           activeJob: newJob,
           jobs: [newJob, ...state.jobs],
           batchProbes: [],
-          pipelineConfig: { ...state.pipelineConfig, gemini_api_key_override: '' },
+          pipelineConfig: {
+            ...state.pipelineConfig,
+            gemini_api_key_override: '',
+            dual_source_en_srt: null,
+            dual_source_ar_srt: null,
+          },
           isLoading: false,
           selectedSegmentIndex: null,
           seekRequest: null,

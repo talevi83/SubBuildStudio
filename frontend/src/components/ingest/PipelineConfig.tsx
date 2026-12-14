@@ -96,7 +96,9 @@ export const PipelineConfig: React.FC = () => {
 
   const [showKeyOverride, setShowKeyOverride] = useState(false);
   const [advancedAudioOpen, setAdvancedAudioOpen] = useState(false);
-  const [activeSection, setActiveSection] = useState<'all' | 'transcription' | 'translation'>('all');
+  const [dualSourceEnName, setDualSourceEnName] = useState<string | null>(null);
+  const [dualSourceArName, setDualSourceArName] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<'all' | 'workflow' | 'transcription' | 'translation'>('all');
   const activeTranslationProvider =
     appSettings?.translation.provider || inferProviderFromModelId(appSettings?.translation.model) || 'google';
   const activeVisionProvider =
@@ -156,6 +158,31 @@ export const PipelineConfig: React.FC = () => {
   const translationWithoutKey = pipelineConfig.enable_translation && !isTranslationReady;
 
   const activeProbes = batchProbes.length > 0 ? batchProbes : probeResult ? [probeResult] : [];
+  const hasEmbeddedSubtitles = activeProbes.some((p) => (p.subtitle_streams ?? []).some((s) => s.text_based));
+  const dualSourceFeatureEnabled = systemInfo?.dual_source_pivot_enabled === true && hasEmbeddedSubtitles;
+  const isSubtitlesFirstMode =
+    !syncing && dualSourceFeatureEnabled && Boolean(pipelineConfig.enable_dual_source_pivot);
+  const isEmbeddedOnlyMode =
+    !syncing &&
+    !isSubtitlesFirstMode &&
+    Boolean(dialogueTrack) &&
+    pipelineConfig.use_embedded_subtitles !== false &&
+    !pipelineConfig.supplement_with_whisper;
+  const needsWhisper = syncing || (!isSubtitlesFirstMode && !isEmbeddedOnlyMode);
+  const showRadioComms = needsWhisper;
+  const showAcousticDiarization =
+    !syncing && !isSubtitlesFirstMode && !(isEmbeddedOnlyMode && hasSdhSubtitles);
+  const showTranscriptionTab = needsWhisper || showAcousticDiarization;
+
+  useEffect(() => {
+    if (
+      (activeSection === 'transcription' && !showTranscriptionTab) ||
+      (activeSection === 'workflow' && (!dualSourceFeatureEnabled || syncing))
+    ) {
+      setActiveSection('all');
+    }
+  }, [activeSection, showTranscriptionTab, dualSourceFeatureEnabled, syncing]);
+
   const isBatch = activeProbes.length > 1 && !syncing;
   const totalDuration = activeProbes.reduce((sum, p) => sum + (p.duration || 0), 0);
   const hasLocalPath = activeProbes.some((p) => !p.is_upload);
@@ -187,6 +214,23 @@ export const PipelineConfig: React.FC = () => {
     (m) => (m.provider || 'google') === activeTranslationProvider && m.id === translationModel
   );
   const estimateStages = estimate ? Object.entries(estimate.stages) : [];
+  const sectionTabs = [
+    { id: 'all' as const, label: t('config.sectionAll') },
+    ...(!syncing && dualSourceFeatureEnabled
+      ? [{ id: 'workflow' as const, label: t('config.sectionWorkflow') }]
+      : []),
+    ...(showTranscriptionTab ? [{ id: 'transcription' as const, label: t('config.sectionTranscription') }] : []),
+    { id: 'translation' as const, label: t('config.sectionTranslation') },
+  ];
+  const showWhisperCard = needsWhisper && (activeSection === 'all' || activeSection === 'transcription');
+  const showTranslationCard = activeSection === 'all' || activeSection === 'translation';
+  const showBottomComms = showRadioComms && (activeSection === 'all' || activeSection === 'transcription');
+  const showBottomDiarization =
+    showAcousticDiarization && (activeSection === 'all' || activeSection === 'transcription');
+  const showBottomOnscreen =
+    activeSection === 'all' || activeSection === 'workflow' || activeSection === 'transcription';
+  const visibleBottomCount =
+    (showBottomComms ? 1 : 0) + (showBottomDiarization ? 1 : 0) + (showBottomOnscreen ? 1 : 0);
 
   return (
     <div className="bg-surface border border-line rounded-xl p-5 shadow-lg space-y-6">
@@ -213,32 +257,30 @@ export const PipelineConfig: React.FC = () => {
         </div>
       )}
 
-      {/* Organized Section Filter Bar */}
-      <div className="flex flex-wrap items-center gap-1.5" role="tablist" data-testid="pipeline-section-tabs">
-        {([
-          { id: 'all' as const, label: t('config.sectionAll') },
-          { id: 'transcription' as const, label: t('config.sectionTranscription') },
-          { id: 'translation' as const, label: t('config.sectionTranslation') },
-        ]).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={activeSection === tab.id}
-            data-testid={`pipeline-tab-${tab.id}`}
-            onClick={() => setActiveSection(tab.id)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              activeSection === tab.id
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'bg-sunken border border-line text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      {/* Organized Section Filter Bar (shown only when multiple technical sections are active) */}
+      {sectionTabs.length > 2 && (
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" data-testid="pipeline-section-tabs">
+          {sectionTabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeSection === tab.id}
+              data-testid={`pipeline-tab-${tab.id}`}
+              onClick={() => setActiveSection(tab.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                activeSection === tab.id
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'bg-sunken border border-line text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
 
-      {(activeSection === 'all' || activeSection === 'transcription') && (
+      {!syncing && (activeSection === 'all' || activeSection === 'workflow') && (
         <GenrePresets
           pipelineConfig={pipelineConfig}
           whisperModels={whisperModels}
@@ -246,10 +288,344 @@ export const PipelineConfig: React.FC = () => {
         />
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      {/* Embedded-Only Dual-Source Workflow Card (shown only when embedded text subtitles exist) */}
+      {!syncing && dualSourceFeatureEnabled && (activeSection === 'all' || activeSection === 'workflow') && (
+        <div
+          data-testid="dual-source-workflow-card"
+          className="p-4 rounded-xl bg-sunken border border-indigo-500/30 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-semibold text-zinc-100">{t('config.dualSourceModeTitle')}</h3>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                {pipelineConfig.enable_dual_source_pivot
+                  ? t('config.dualSourceModeDescSubtitles')
+                  : t('config.dualSourceModeDescAsr')}
+              </p>
+            </div>
+            <div className="inline-flex bg-surface p-1 rounded-lg border border-line" role="radiogroup">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={Boolean(pipelineConfig.enable_dual_source_pivot)}
+                data-testid="dual-source-pivot-toggle"
+                onClick={() => updatePipelineConfig({ enable_dual_source_pivot: true, use_embedded_subtitles: true })}
+                className={`px-3 py-1.5 rounded text-xs font-medium transition-colors cursor-pointer ${
+                  pipelineConfig.enable_dual_source_pivot
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {t('config.dualSourceModeSubtitlesFirst')}
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!pipelineConfig.enable_dual_source_pivot}
+                data-testid="dual-source-direct-asr-toggle"
+                onClick={() => updatePipelineConfig({ enable_dual_source_pivot: false, use_embedded_subtitles: false })}
+                className={`px-3 py-1.5 rounded text-xs font-medium transition-colors cursor-pointer ${
+                  !pipelineConfig.enable_dual_source_pivot
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {t('config.dualSourceModeDirectAsr')}
+              </button>
+            </div>
+          </div>
+
+          {Boolean(pipelineConfig.enable_dual_source_pivot) && (
+            <div className="pt-3 border-t border-indigo-500/20 space-y-3 text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-zinc-400 mb-1 font-medium">
+                    {t('config.dualSourceFallbackOrderLabel')}
+                  </label>
+                  <select
+                    data-testid="dual-source-fallback-order-select"
+                    value={(pipelineConfig.dual_source_fallback_languages || ['ar', 'ru', 'pl', 'es', 'fr']).join(',')}
+                    onChange={(e) =>
+                      updatePipelineConfig({ dual_source_fallback_languages: e.target.value.split(',') })
+                    }
+                    className={selectClass}
+                  >
+                    <option value="ar,ru,pl,es,fr">AR → RU → PL → ES → FR</option>
+                    <option value="ar,es,fr,ru,pl">AR → ES → FR → RU → PL</option>
+                    <option value="ru,pl,es,fr,ar">RU → PL → ES → FR → AR</option>
+                  </select>
+                </div>
+
+                <label className="flex items-start gap-2.5 p-2 rounded-lg bg-surface border border-line cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    data-testid="dual-source-smart-asr-toggle"
+                    checked={pipelineConfig.dual_source_smart_asr_fallback !== false}
+                    onChange={(e) =>
+                      updatePipelineConfig({ dual_source_smart_asr_fallback: e.target.checked })
+                    }
+                    className="mt-0.5 w-4 h-4 rounded border-zinc-700 text-indigo-600 focus:ring-indigo-500 bg-zinc-800 cursor-pointer"
+                  />
+                  <span className="min-w-0">
+                    <span className="block font-medium text-zinc-200">
+                      {t('config.dualSourceSmartAsrFallbackTitle')}
+                    </span>
+                    <span className="block text-[11px] text-zinc-400">
+                      {t('config.dualSourceSmartAsrFallbackDesc')}
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="p-2 rounded bg-surface border border-line flex items-center justify-between gap-2">
+                  <label className="flex-1 min-w-0 cursor-pointer">
+                    <span className="block font-medium text-zinc-300 truncate">
+                      {dualSourceEnName ? `${t('config.dualSourceLoaded')}: ${dualSourceEnName}` : t('config.dualSourceEnLabel')}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".srt"
+                      data-testid="dual-source-en-input"
+                      className="sr-only"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const txt = await file.text();
+                        setDualSourceEnName(file.name);
+                        updatePipelineConfig({ dual_source_en_srt: txt });
+                      }}
+                    />
+                  </label>
+                  {pipelineConfig.dual_source_en_srt && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDualSourceEnName(null);
+                        updatePipelineConfig({ dual_source_en_srt: null });
+                      }}
+                      className="text-[11px] text-zinc-400 hover:text-zinc-200 underline cursor-pointer"
+                    >
+                      {t('config.dualSourceClear')}
+                    </button>
+                  )}
+                </div>
+
+                <div className="p-2 rounded bg-surface border border-line flex items-center justify-between gap-2">
+                  <label className="flex-1 min-w-0 cursor-pointer">
+                    <span className="block font-medium text-zinc-300 truncate">
+                      {dualSourceArName ? `${t('config.dualSourceLoaded')}: ${dualSourceArName}` : t('config.dualSourceArLabel')}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".srt"
+                      data-testid="dual-source-ar-input"
+                      className="sr-only"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const txt = await file.text();
+                        setDualSourceArName(file.name);
+                        updatePipelineConfig({ dual_source_ar_srt: txt });
+                      }}
+                    />
+                  </label>
+                  {pipelineConfig.dual_source_ar_srt && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDualSourceArName(null);
+                        updatePipelineConfig({ dual_source_ar_srt: null });
+                      }}
+                      className="text-[11px] text-zinc-400 hover:text-zinc-200 underline cursor-pointer"
+                    >
+                      {t('config.dualSourceClear')}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {dialogueTrack && (
+                <div
+                  data-testid="dual-source-embedded-detected"
+                  className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/35 space-y-2"
+                >
+                  <div className="flex items-start gap-2 text-[11px] text-emerald-300 leading-relaxed">
+                    <FileText className="w-4 h-4 mt-0.5 shrink-0 text-emerald-400" />
+                    <span>{t('config.dualSourceEmbeddedPriorityNote', { name: dialogueTrackLabel })}</span>
+                  </div>
+                  {hasSdhSubtitles && (
+                    <p className="text-[11px] text-emerald-200/90" data-testid="sdh-speakers-hint">
+                      {t('config.sdhSpeakersHint')}
+                    </p>
+                  )}
+                  {dialogueTracks.length > 1 && (
+                    <div>
+                      <label className="block text-zinc-400 mb-1 text-[11px] font-medium">
+                        {t('config.selectEmbeddedTrack')}
+                      </label>
+                      <select
+                        data-testid="dual-source-embedded-track-select"
+                        value={
+                          pipelineConfig.selected_subtitle_stream == null
+                            ? 'auto'
+                            : String(pipelineConfig.selected_subtitle_stream)
+                        }
+                        onChange={(e) =>
+                          updatePipelineConfig({
+                            selected_subtitle_stream: e.target.value === 'auto' ? null : Number(e.target.value),
+                          })
+                        }
+                        className={selectClass}
+                      >
+                        <option value="auto">
+                          {t('config.embeddedAutoTrack', {
+                            name:
+                              dialogueTracks[0].title ||
+                              dialogueTracks[0].language?.toUpperCase() ||
+                              `#${dialogueTracks[0].index}`,
+                          })}
+                        </option>
+                        {dialogueTracks.map((tr) => (
+                          <option key={tr.index} value={String(tr.index)}>
+                            #{tr.index} {tr.title || tr.language?.toUpperCase() || t('streams.subtitles')}
+                            {tr.language ? ` (${tr.language.toUpperCase()})` : ''} · {tr.codec_name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Embedded Subtitle Source Selector (promoted above Whisper so hiding Whisper never hides source selection) */}
+      {!syncing &&
+        !isSubtitlesFirstMode &&
+        Boolean(dialogueTrack) &&
+        (activeSection === 'all' || activeSection === 'workflow' || activeSection === 'transcription') && (
+          <div
+            data-testid="embedded-subtitles-source-card"
+            className={`p-3.5 rounded-xl border text-xs space-y-2.5 transition-colors ${
+              pipelineConfig.use_embedded_subtitles !== false
+                ? 'bg-emerald-500/10 border-emerald-500/40'
+                : 'bg-sunken border-line'
+            }`}
+          >
+            <label className="flex items-start justify-between gap-3 cursor-pointer select-none">
+              <span className="flex items-start gap-2.5 min-w-0">
+                <FileText
+                  className={`w-4 h-4 mt-0.5 shrink-0 ${
+                    pipelineConfig.use_embedded_subtitles !== false ? 'text-emerald-400' : 'text-zinc-400'
+                  }`}
+                />
+                <span className="space-y-0.5">
+                  <span className="block font-semibold text-zinc-200">{t('config.useEmbeddedTitle')}</span>
+                  <span className="block text-[11px] text-zinc-400 leading-relaxed">
+                    {t('config.useEmbeddedDescription')}
+                  </span>
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                data-testid="use-embedded-subtitles-toggle"
+                aria-checked={pipelineConfig.use_embedded_subtitles !== false}
+                checked={pipelineConfig.use_embedded_subtitles !== false}
+                onChange={(e) => updatePipelineConfig({ use_embedded_subtitles: e.target.checked })}
+                className="sr-only peer"
+              />
+              <span
+                className={`relative mt-0.5 inline-flex h-5 w-9 flex-shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500 ${
+                  pipelineConfig.use_embedded_subtitles !== false ? 'bg-emerald-600' : 'bg-zinc-700'
+                }`}
+                aria-hidden
+              >
+                <span
+                  className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${
+                    pipelineConfig.use_embedded_subtitles !== false ? 'start-4.5' : 'start-0.5'
+                  }`}
+                />
+              </span>
+            </label>
+
+            {pipelineConfig.use_embedded_subtitles !== false ? (
+              <div className="pt-2.5 border-t border-emerald-500/20 space-y-2 text-[11px]">
+                <p className="text-emerald-300 font-medium">
+                  {t('config.embeddedDialogueFound', {
+                    name: dialogueTrackLabel,
+                  })}
+                </p>
+                {hasSdhSubtitles && !pipelineConfig.supplement_with_whisper && (
+                  <p className="text-emerald-200/90" data-testid="sdh-speakers-hint">
+                    {t('config.sdhSpeakersHint')}
+                  </p>
+                )}
+                {dialogueTracks.length > 1 && (
+                  <div>
+                    <label className="block text-zinc-400 mb-1 font-medium">{t('config.selectEmbeddedTrack')}</label>
+                    <select
+                      value={
+                        pipelineConfig.selected_subtitle_stream == null
+                          ? 'auto'
+                          : String(pipelineConfig.selected_subtitle_stream)
+                      }
+                      onChange={(e) =>
+                        updatePipelineConfig({
+                          selected_subtitle_stream: e.target.value === 'auto' ? null : Number(e.target.value),
+                        })
+                      }
+                      className={selectClass}
+                    >
+                      <option value="auto">
+                        {t('config.embeddedAutoTrack', {
+                          name:
+                            dialogueTracks[0].title ||
+                            dialogueTracks[0].language?.toUpperCase() ||
+                            `#${dialogueTracks[0].index}`,
+                        })}
+                      </option>
+                      {dialogueTracks.map((tr) => (
+                        <option key={tr.index} value={String(tr.index)}>
+                          #{tr.index} {tr.title || tr.language?.toUpperCase() || t('streams.subtitles')}
+                          {tr.language ? ` (${tr.language.toUpperCase()})` : ''} · {tr.codec_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <label className="flex items-start justify-between gap-3 pt-2 border-t border-emerald-500/20 cursor-pointer select-none">
+                  <span className="space-y-0.5">
+                    <span className="block font-semibold text-zinc-200">{t('config.supplementWithWhisperTitle')}</span>
+                    <span className="block text-zinc-400 text-[10px] leading-relaxed">
+                      {t('config.supplementWithWhisperDesc')}
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    data-testid="supplement-with-whisper-checkbox"
+                    checked={pipelineConfig.supplement_with_whisper ?? false}
+                    onChange={(e) => updatePipelineConfig({ supplement_with_whisper: e.target.checked })}
+                    className="mt-0.5 w-4 h-4 rounded border-zinc-700 text-emerald-600 focus:ring-emerald-500 bg-zinc-800 cursor-pointer"
+                  />
+                </label>
+              </div>
+            ) : (
+              <p className="pt-2 border-t border-line text-[11px] text-amber-300/90 font-medium">
+                {t('config.embeddedWhipserActive')}
+              </p>
+            )}
+          </div>
+        )}
+
+      <div className={showWhisperCard && showTranslationCard ? 'grid grid-cols-1 md:grid-cols-2 gap-6' : 'grid grid-cols-1 gap-6'}>
         {/* Transcription & Audio */}
-        {(activeSection === 'all' || activeSection === 'transcription') && (
-        <div className="space-y-4 p-4 rounded-xl bg-sunken border border-line">
+        {showWhisperCard && (
+        <div data-testid="whisper-transcription-card" className="space-y-4 p-4 rounded-xl bg-sunken border border-line">
           <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200 border-b border-line pb-2">
             <Mic className="w-4 h-4 text-indigo-400" />
             {pipelineConfig.transcription_provider === 'whisperx' ? t('config.whisperxTitle') : t('config.whisperTitle')}
@@ -560,119 +936,12 @@ export const PipelineConfig: React.FC = () => {
               />
               <p className="mt-1 text-[11px] text-zinc-500 leading-snug">{t('config.contextGlossaryHint')}</p>
             </div>
-
-            {dialogueTrack && (
-              <div
-                className={`mt-2 p-3 rounded-lg border text-[11px] space-y-2 transition-colors ${
-                  pipelineConfig.use_embedded_subtitles !== false
-                    ? 'bg-emerald-500/10 border-emerald-500/40'
-                    : 'bg-surface border-line'
-                }`}
-              >
-                <label className="flex items-start justify-between gap-3 cursor-pointer select-none">
-                  <span className="flex items-start gap-2 min-w-0">
-                    <FileText
-                      className={`w-4 h-4 mt-0.5 shrink-0 ${
-                        pipelineConfig.use_embedded_subtitles !== false ? 'text-emerald-400' : 'text-zinc-400'
-                      }`}
-                    />
-                    <span className="space-y-0.5">
-                      <span className="block font-semibold text-zinc-200">{t('config.useEmbeddedTitle')}</span>
-                      <span className="block text-zinc-400 leading-relaxed">{t('config.useEmbeddedDescription')}</span>
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    data-testid="use-embedded-subtitles-toggle"
-                    aria-checked={pipelineConfig.use_embedded_subtitles !== false}
-                    checked={pipelineConfig.use_embedded_subtitles !== false}
-                    onChange={(e) => updatePipelineConfig({ use_embedded_subtitles: e.target.checked })}
-                    className="sr-only peer"
-                  />
-                  <span
-                    className={`relative mt-0.5 inline-flex h-5 w-9 flex-shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500 ${
-                      pipelineConfig.use_embedded_subtitles !== false ? 'bg-emerald-600' : 'bg-zinc-700'
-                    }`}
-                    aria-hidden
-                  >
-                    <span
-                      className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${
-                        pipelineConfig.use_embedded_subtitles !== false ? 'start-4.5' : 'start-0.5'
-                      }`}
-                    />
-                  </span>
-                </label>
-
-                {pipelineConfig.use_embedded_subtitles !== false ? (
-                  <div className="pt-2 border-t border-emerald-500/20 space-y-2">
-                    <p className="text-emerald-300 font-medium">
-                      {t('config.embeddedDialogueFound', {
-                        name: dialogueTrackLabel,
-                      })}
-                    </p>
-                    {dialogueTracks.length > 1 && (
-                      <div>
-                        <label className="block text-zinc-400 mb-1 font-medium">{t('config.selectEmbeddedTrack')}</label>
-                        <select
-                          value={
-                            pipelineConfig.selected_subtitle_stream == null
-                              ? 'auto'
-                              : String(pipelineConfig.selected_subtitle_stream)
-                          }
-                          onChange={(e) =>
-                            updatePipelineConfig({
-                              selected_subtitle_stream: e.target.value === 'auto' ? null : Number(e.target.value),
-                            })
-                          }
-                          className={selectClass}
-                        >
-                          <option value="auto">
-                            {t('config.embeddedAutoTrack', {
-                              name:
-                                dialogueTracks[0].title ||
-                                dialogueTracks[0].language?.toUpperCase() ||
-                                `#${dialogueTracks[0].index}`,
-                            })}
-                          </option>
-                          {dialogueTracks.map((tr) => (
-                            <option key={tr.index} value={String(tr.index)}>
-                              #{tr.index} {tr.title || tr.language?.toUpperCase() || t('streams.subtitles')}
-                              {tr.language ? ` (${tr.language.toUpperCase()})` : ''} · {tr.codec_name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-
-                    <label className="flex items-start justify-between gap-3 pt-2 border-t border-emerald-500/20 cursor-pointer select-none">
-                      <span className="space-y-0.5">
-                        <span className="block font-semibold text-zinc-200">{t('config.supplementWithWhisperTitle')}</span>
-                        <span className="block text-zinc-400 text-[10px] leading-relaxed">
-                          {t('config.supplementWithWhisperDesc')}
-                        </span>
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={pipelineConfig.supplement_with_whisper ?? false}
-                        onChange={(e) => updatePipelineConfig({ supplement_with_whisper: e.target.checked })}
-                        className="mt-0.5 w-4 h-4 rounded border-zinc-700 text-emerald-600 focus:ring-emerald-500 bg-zinc-800 cursor-pointer"
-                      />
-                    </label>
-                  </div>
-                ) : (
-                  <p className="pt-2 border-t border-line text-amber-300/90 font-medium">
-                    {t('config.embeddedWhipserActive')}
-                  </p>
-                )}
-              </div>
-            )}
           </div>
         </div>
         )}
 
         {/* Translation (or, when syncing a file, how its lines are matched) */}
-        {(activeSection === 'all' || activeSection === 'translation') && (syncing ? (
+        {showTranslationCard && (syncing ? (
           <SyncOptions />
         ) : (
         <div className="space-y-4 p-4 rounded-xl bg-sunken border border-line">
@@ -693,7 +962,8 @@ export const PipelineConfig: React.FC = () => {
           </div>
 
           {pipelineConfig.enable_translation ? (
-            <div className="space-y-3 text-xs">
+            <div className={!showWhisperCard ? 'grid grid-cols-1 md:grid-cols-2 gap-4 text-xs' : 'space-y-3 text-xs'}>
+              <div className="space-y-3">
               <div>
                 <label className="block text-zinc-400 mb-1 font-medium">{t('config.targetLanguage')}</label>
                 <select
@@ -818,7 +1088,9 @@ export const PipelineConfig: React.FC = () => {
                 </datalist>
                 <p className="mt-1 text-[11px] text-zinc-500">{t('config.seriesHelp')}</p>
               </div>
+              </div>
 
+              <div className="space-y-3">
               <div>
                 <label className="text-zinc-400 mb-1 font-medium flex items-center gap-1.5">
                   <FileText className="w-3.5 h-3.5 text-zinc-400" />
@@ -892,6 +1164,7 @@ export const PipelineConfig: React.FC = () => {
                   </span>
                 </div>
               </label>
+              </div>
             </div>
           ) : (
             <div className="py-6 text-center text-zinc-500 text-xs">{t('config.translationDisabled')}</div>
@@ -900,9 +1173,9 @@ export const PipelineConfig: React.FC = () => {
         ))}
       </div>
 
-      {(activeSection === 'all' || activeSection === 'transcription') && (
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {(() => {
+      {visibleBottomCount > 0 && (
+      <div className={visibleBottomCount > 1 ? 'grid grid-cols-1 md:grid-cols-2 gap-3' : 'grid grid-cols-1 gap-3'}>
+        {showBottomComms && (() => {
           const commsForcedOn = Boolean(pipelineConfig.comms_boost) || pipelineConfig.comms_boost_mode === 'on';
           return (
             <FeatureToggle
@@ -920,6 +1193,7 @@ export const PipelineConfig: React.FC = () => {
             />
           );
         })()}
+        {showBottomDiarization && (
         <FeatureToggle
           icon="🗣️"
           title={t('config.diarization')}
@@ -935,6 +1209,8 @@ export const PipelineConfig: React.FC = () => {
             ) : null
           }
         />
+        )}
+        {showBottomOnscreen && (
         <FeatureToggle
           icon="📺"
           title={syncing ? t('config.syncOnscreenTitle') : t('config.onscreenTitle')}
@@ -1202,6 +1478,7 @@ export const PipelineConfig: React.FC = () => {
             </>
           )}
         </FeatureToggle>
+        )}
       </div>
       )}
 
