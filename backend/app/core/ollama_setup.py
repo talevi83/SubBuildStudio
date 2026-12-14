@@ -12,7 +12,12 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from app.core.executables import find_executable
-from app.pipeline.gender_pretag import OLLAMA_BASE_URL, OLLAMA_TAGS_URL, pick_ollama_model
+from app.pipeline.gender_pretag import (
+    OLLAMA_BASE_URL,
+    OLLAMA_TAGS_URL,
+    list_local_ollama_models_with_fit,
+    pick_ollama_model,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,36 +63,100 @@ def find_ollama_bin() -> Optional[str]:
 TupleResult = tuple[bool, List[str], Optional[str]]
 
 
-async def _fetch_running_models(timeout: float = 1.5) -> TupleResult:
-    """Return (running, models_list, selected_model)."""
+async def _fetch_running_models_raw(timeout: float = 1.5) -> tuple[bool, List[Dict[str, Any]]]:
+    """Return (running, raw_model_entries) from local Ollama `/api/tags`."""
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.get(OLLAMA_TAGS_URL)
             if resp.status_code != 200:
-                return False, [], None
+                return False, []
             data = resp.json()
             raw_models = (data.get("models") if isinstance(data, dict) else None) or []
-            names: List[str] = [
-                str(m.get("name") or m.get("model")).strip()
-                for m in raw_models
-                if isinstance(m, dict) and (m.get("name") or m.get("model"))
-            ]
-            selected = pick_ollama_model(raw_models)
-            return True, names, selected
+            return True, [m for m in raw_models if isinstance(m, dict)]
     except Exception:
+        return False, []
+
+
+async def _fetch_running_models(timeout: float = 1.5) -> TupleResult:
+    """Return (running, models_list, selected_model)."""
+    running, raw_models = await _fetch_running_models_raw(timeout=timeout)
+    if not running:
         return False, [], None
+    names: List[str] = [
+        str(m.get("name") or m.get("model")).strip()
+        for m in raw_models
+        if (m.get("name") or m.get("model"))
+    ]
+    selected = pick_ollama_model(raw_models)
+    return True, names, selected
 
 
 async def get_ollama_status() -> Dict[str, Any]:
-    """Return current local Ollama installation, daemon, and model status."""
+    """Return current local Ollama installation, daemon, GPU fit, and model status."""
     binary = find_ollama_bin()
-    running, models, selected = await _fetch_running_models(timeout=1.5)
+    gpu_name: Optional[str] = None
+    vram_total_mb: Optional[int] = None
+    cuda_available = False
+    try:
+        from app.core.hardware import get_hardware_info
+
+        hw = get_hardware_info()
+        gpu_name = hw.get("gpu_name")
+        vram_total_mb = hw.get("vram_total_mb")
+        cuda_available = bool(hw.get("cuda_available"))
+    except Exception:
+        pass
+
+    vram_total_gb: Optional[float] = (
+        round(float(vram_total_mb) / 1024.0, 1)
+        if (cuda_available and vram_total_mb and vram_total_mb > 0)
+        else None
+    )
+
+    preferred_model: Optional[str] = None
+    try:
+        from app.core.user_settings import load_settings
+
+        preferred_model = load_settings().cost_saver_model
+    except Exception:
+        pass
+
+    running, raw_models = await _fetch_running_models_raw(timeout=1.5)
+    model_details = (
+        list_local_ollama_models_with_fit(raw_models, vram_total_mb=vram_total_mb, cuda_available=cuda_available)
+        if running
+        else []
+    )
+    models = [m["name"] for m in model_details]
+    auto_model = (
+        pick_ollama_model(raw_models, preferred_model=None, vram_total_mb=vram_total_mb, cuda_available=cuda_available)
+        if running
+        else None
+    )
+    selected = (
+        pick_ollama_model(
+            raw_models,
+            preferred_model=preferred_model,
+            vram_total_mb=vram_total_mb,
+            cuda_available=cuda_available,
+        )
+        if running
+        else None
+    )
+    recommended_for_gpu = "qwen2.5:3b" if (vram_total_gb is not None and vram_total_gb < 5.0) else RECOMMENDED_LOCAL_MODEL
+
     return {
         "installed": bool(binary or running),
         "running": running,
         "models": models,
+        "model_details": model_details,
+        "auto_model": auto_model,
         "selected_model": selected,
-        "recommended_model": RECOMMENDED_LOCAL_MODEL,
+        "recommended_model": recommended_for_gpu,
+        "gpu_name": gpu_name,
+        "vram_total_mb": vram_total_mb,
+        "vram_total_gb": vram_total_gb,
+        "cuda_available": cuda_available,
         "download_url": OLLAMA_DOWNLOAD_URL,
         "installing": bool(_state["installing"]),
         "step": _state["step"],

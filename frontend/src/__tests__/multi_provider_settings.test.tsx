@@ -9,7 +9,7 @@ import { Sidebar } from '../components/layout/Sidebar';
 import { useJobStore } from '../store/useJobStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { api } from '../services/api';
-import type { AppSettings, CatalogModel, ProviderKeyRecord, ProviderSummary } from '../types';
+import type { AIProvider, AppSettings, CatalogModel, ProviderKeyRecord, ProviderSummary } from '../types';
 
 const sampleCatalog: CatalogModel[] = [
   {
@@ -252,6 +252,9 @@ describe('Multi-Provider AI Settings & Key Vault UI', () => {
 
     fireEvent.click(view.getByTestId('provider-tab-anthropic'));
     expect((view.getByTestId('settings-apikey-link') as HTMLAnchorElement).href).toContain('console.anthropic.com/settings/keys');
+
+    fireEvent.click(view.getByTestId('provider-tab-openrouter'));
+    expect((view.getByTestId('settings-apikey-link') as HTMLAnchorElement).href).toContain('openrouter.ai/keys');
 
     // Switch to Ollama tab and verify Cloud preset updates endpoint URL & key issuance link
     fireEvent.click(view.getByTestId('provider-tab-ollama'));
@@ -609,5 +612,446 @@ describe('Multi-Provider AI Settings & Key Vault UI', () => {
     await waitFor(() => expect(applySpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(view.getByTestId('update-status-text').textContent).toContain('def5678'));
     expect(view.queryByTestId('apply-update-btn')).toBeNull();
+  });
+
+  it('surfaces Ollama Cloud models alongside Local Ollama and auto-binds Cloud key_id', async () => {
+    vi.spyOn(api, 'listJobs').mockResolvedValue([]);
+    vi.spyOn(api, 'getOllamaStatus').mockResolvedValue({
+      installed: true,
+      running: true,
+      models: ['qwen2.5:7b'],
+      selected_model: 'qwen2.5:7b',
+      recommended_model: 'qwen2.5:7b',
+      download_url: 'https://ollama.com/download',
+      installing: false,
+      step: null,
+      error: null,
+    });
+    vi.spyOn(api, 'estimateCost').mockResolvedValue({
+      duration_seconds: 2700,
+      segments: 630,
+      stages: {},
+      total_cost_usd: 0.0,
+    });
+
+    const mixedCatalog: CatalogModel[] = [
+      ...sampleCatalog.filter((m) => m.provider !== 'ollama'),
+      {
+        id: 'qwen/qwen4-35b-a3b',
+        provider: 'openrouter',
+        label: 'Qwen4 35B A3B',
+        family: 'openrouter',
+        preview: false,
+        available: true,
+        key_ids: ['key_openrouter'],
+        is_local: false,
+        thinking: ['default'],
+        default_level: 'default',
+        input_per_m: 0.25,
+        output_per_m: 1.0,
+        episode_cost_usd: 0.045,
+        movie_cost_usd: 0.12,
+        supports_media_resolution: false,
+        tasks: ['translation', 'glossary', 'vision'],
+        recommended_for: ['translation', 'glossary', 'vision'],
+        warnings_by_task: {},
+        supports_flex: false,
+      },
+      {
+        id: 'qwen2.5:7b',
+        provider: 'ollama',
+        label: 'qwen2.5:7b',
+        family: 'ollama',
+        preview: false,
+        available: true,
+        key_ids: ['key_ollama_local'],
+        is_local: true,
+        thinking: ['default'],
+        default_level: 'default',
+        input_per_m: 0,
+        output_per_m: 0,
+        episode_cost_usd: 0,
+        movie_cost_usd: 0,
+        supports_media_resolution: false,
+        tasks: ['translation', 'glossary'],
+        recommended_for: ['translation', 'glossary'],
+        warnings_by_task: {},
+        supports_flex: false,
+      },
+      {
+        id: 'gemma4:31b',
+        provider: 'ollama',
+        label: 'gemma4:31b (Cloud)',
+        family: 'ollama',
+        preview: false,
+        available: true,
+        key_ids: ['key_ollama_cloud'],
+        is_local: false,
+        thinking: ['default'],
+        default_level: 'default',
+        input_per_m: null,
+        output_per_m: null,
+        episode_cost_usd: null,
+        movie_cost_usd: null,
+        supports_media_resolution: false,
+        tasks: ['translation', 'glossary', 'vision'],
+        recommended_for: ['translation', 'glossary', 'vision'],
+        warnings_by_task: {},
+        supports_flex: false,
+      },
+      {
+        id: 'glm-5.3-flash',
+        provider: 'ollama',
+        label: 'glm-5.3-flash (Cloud)',
+        family: 'ollama',
+        preview: false,
+        available: true,
+        key_ids: ['key_ollama_cloud'],
+        is_local: false,
+        thinking: ['default'],
+        default_level: 'default',
+        input_per_m: null,
+        output_per_m: null,
+        episode_cost_usd: null,
+        movie_cost_usd: null,
+        supports_media_resolution: false,
+        tasks: ['translation', 'glossary', 'vision'],
+        recommended_for: ['translation', 'glossary', 'vision'],
+        warnings_by_task: {},
+        supports_flex: false,
+      },
+      {
+        id: 'deepseek-v4.1-flash',
+        provider: 'ollama',
+        label: 'deepseek-v4.1-flash (Cloud)',
+        family: 'ollama',
+        preview: false,
+        available: true,
+        key_ids: ['key_ollama_cloud'],
+        is_local: false,
+        thinking: ['default'],
+        default_level: 'default',
+        input_per_m: null,
+        output_per_m: null,
+        episode_cost_usd: null,
+        movie_cost_usd: null,
+        supports_media_resolution: false,
+        tasks: ['translation', 'glossary', 'vision'],
+        recommended_for: ['translation', 'glossary', 'vision'],
+        warnings_by_task: {},
+        supports_flex: false,
+      },
+    ];
+    const mixedKeys: ProviderKeyRecord[] = [
+      ...sampleKeys.filter((k) => k.provider !== 'ollama'),
+      {
+        id: 'key_openrouter',
+        provider: 'openrouter',
+        label: 'OpenRouter Main',
+        masked_key: 'sk-or-••••wxyz',
+        has_key: true,
+        base_url: null,
+        is_default: true,
+        source: 'vault',
+      },
+      {
+        id: 'key_ollama_local',
+        provider: 'ollama',
+        label: 'Local Ollama',
+        masked_key: null,
+        has_key: false,
+        base_url: 'http://localhost:11434',
+        is_default: true,
+        source: 'vault',
+      },
+      {
+        id: 'key_ollama_cloud',
+        provider: 'ollama',
+        label: 'private',
+        masked_key: 'ol-12••••abcd',
+        has_key: true,
+        base_url: 'https://ollama.com',
+        is_default: false,
+        source: 'vault',
+      },
+    ];
+    const mixedProviders: Partial<Record<AIProvider, ProviderSummary>> = {
+      ...sampleProviders,
+      openrouter: {
+        provider: 'openrouter',
+        configured: true,
+        key_count: 1,
+        default_key_id: 'key_openrouter',
+        discovered: true,
+      },
+      ollama: {
+        provider: 'ollama',
+        configured: true,
+        key_count: 2,
+        default_key_id: 'key_ollama_local',
+        discovered: true,
+      },
+    };
+
+    useSettingsStore.setState({
+      catalog: mixedCatalog,
+      keys: mixedKeys,
+      providers: mixedProviders,
+      loaded: true,
+    });
+
+    const saveSpy = vi.spyOn(api, 'saveSettings').mockImplementation(async (s) => ({
+      settings: s,
+      catalog: mixedCatalog,
+      providers: mixedProviders,
+      keys: mixedKeys,
+      pricing_checked: '2026-10',
+      pricing_source: 'https://ai.google.dev/gemini-api/docs/pricing',
+    }));
+
+    const view = render(<SettingsScreen />);
+
+    // Switching Translation to Ollama shows both Cloud and Local optgroups even though Local is default
+    fireEvent.change(view.getByTestId('model-card-translation-provider'), { target: { value: 'ollama' } });
+    const trSelect = view.getByTestId('model-card-translation-model') as HTMLSelectElement;
+    const optgroupLabels = Array.from(trSelect.querySelectorAll('optgroup')).map((g) => g.label);
+    expect(optgroupLabels).toEqual(['Ollama Cloud', 'Ollama Local']);
+    const trOptions = Array.from(trSelect.options).map((o) => o.value);
+    expect(trOptions).toContain('gemma4:31b');
+    expect(trOptions).toContain('glm-5.3-flash');
+    expect(trOptions).toContain('qwen2.5:7b');
+
+    // Search box appears with >= 4 options, filters live, and supports custom model entry (e.g. qwen4)
+    const searchInput = view.getByTestId('model-card-translation-model-search') as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: 'glm' } });
+    expect(Array.from(trSelect.options).map((o) => o.value).filter(Boolean)).toEqual(['glm-5.3-flash']);
+
+    fireEvent.change(searchInput, { target: { value: 'qwen4' } });
+    expect(view.getByTestId('model-card-translation-model-search-empty')).toBeTruthy();
+    fireEvent.click(view.getByTestId('model-card-translation-use-custom-model'));
+    expect(trSelect.value).toBe('qwen4');
+    expect(searchInput.value).toBe('');
+
+    // Selecting gemma4:31b auto-binds the Cloud key WITHOUT hiding Local Ollama models (qwen2.5:7b stays visible!)
+    fireEvent.change(trSelect, { target: { value: 'gemma4:31b' } });
+    expect((view.getByTestId('model-card-translation-key') as HTMLSelectElement).value).toBe('key_ollama_cloud');
+    expect(Array.from(trSelect.options).map((o) => o.value)).toContain('qwen2.5:7b');
+    expect(view.getByTestId('model-card-translation-pricing').textContent).toContain('Ollama Cloud');
+
+    // Switching Vision to Ollama immediately exposes Cloud-only vision models (Local has none)
+    fireEvent.change(view.getByTestId('model-card-vision-provider'), { target: { value: 'ollama' } });
+    const viSelect = view.getByTestId('model-card-vision-model') as HTMLSelectElement;
+    expect(Array.from(viSelect.options).map((o) => o.value)).toEqual(['gemma4:31b', 'glm-5.3-flash', 'deepseek-v4.1-flash']);
+    expect((view.getByTestId('model-card-vision-key') as HTMLSelectElement).value).toBe('key_ollama_cloud');
+
+    // Filtering Translation explicitly by Local Ollama narrows models strictly to qwen2.5:7b
+    fireEvent.change(view.getByTestId('model-card-translation-key'), { target: { value: 'key_ollama_local' } });
+    expect(Array.from(trSelect.options).map((o) => o.value)).toEqual(['qwen2.5:7b']);
+
+    // Switching Glossary to OpenRouter exposes Qwen4 35B A3B with live pricing
+    fireEvent.change(view.getByTestId('model-card-glossary-provider'), { target: { value: 'openrouter' } });
+    const glSelect = view.getByTestId('model-card-glossary-model') as HTMLSelectElement;
+    expect(Array.from(glSelect.options).map((o) => o.value)).toEqual(['qwen/qwen4-35b-a3b']);
+    expect(view.getByTestId('model-card-glossary-benchmarks').textContent).toContain('$0.045');
+
+    // Save passes the auto-bound Cloud key_id for Vision
+    const saveBtn = view.container.querySelector('button svg.lucide-save')?.closest('button') as HTMLButtonElement;
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+    const savedArg = saveSpy.mock.calls[0][0];
+    expect(savedArg.vision).toMatchObject({
+      provider: 'ollama',
+      model: 'gemma4:31b',
+      key_id: 'key_ollama_cloud',
+    });
+  });
+
+  it('lets the user choose a Cost-Saver local Ollama model with GPU fit stars and heavy-VRAM hint', async () => {
+    vi.spyOn(api, 'getOllamaStatus').mockResolvedValue({
+      installed: true,
+      running: true,
+      models: ['qwen2.5:7b', 'qwen3.8:27b'],
+      model_details: [
+        {
+          name: 'qwen2.5:7b',
+          size_gb: 4.7,
+          param_billions: 7.6,
+          estimated_vram_gb: 6.0,
+          fit: 'optimal',
+          recommended: true,
+        },
+        {
+          name: 'qwen3.8:27b',
+          size_gb: 16.8,
+          param_billions: 27,
+          estimated_vram_gb: 19.9,
+          fit: 'heavy',
+          recommended: false,
+        },
+      ],
+      auto_model: 'qwen2.5:7b',
+      selected_model: 'qwen2.5:7b',
+      recommended_model: 'qwen2.5:7b',
+      gpu_name: 'NVIDIA GeForce RTX 3070',
+      vram_total_mb: 8192,
+      vram_total_gb: 8.0,
+      cuda_available: true,
+      download_url: 'https://ollama.com/download',
+      installing: false,
+      step: null,
+      error: null,
+    });
+    vi.spyOn(api, 'estimateCost').mockResolvedValue({
+      duration_seconds: 2700,
+      segments: 630,
+      stages: {},
+      total_cost_usd: 0.06,
+    });
+    vi.spyOn(api, 'checkModels').mockResolvedValue({ results: {}, steps: {} });
+
+    const saveSpy = vi.spyOn(api, 'saveSettings').mockImplementation(async (s) => ({
+      settings: s,
+      catalog: sampleCatalog,
+      providers: sampleProviders,
+      keys: sampleKeys,
+      pricing_checked: '2026-10',
+      pricing_source: 'https://ai.google.dev/gemini-api/docs/pricing',
+    }));
+
+    const view = render(<SettingsScreen />);
+    const select = await view.findByTestId('cost-saver-model-select') as HTMLSelectElement;
+    const optionTexts = Array.from(select.options).map((o) => o.textContent || '');
+    expect(optionTexts.some((txt) => txt.includes('★ qwen2.5:7b (4.7 GB)'))).toBe(true);
+    expect(optionTexts.some((txt) => txt.includes('qwen3.8:27b (16.8 GB)') && !txt.includes('★'))).toBe(true);
+    expect(view.getByTestId('cost-saver-gpu-legend').textContent).toContain('NVIDIA GeForce RTX 3070');
+    expect(view.queryByTestId('cost-saver-model-warning')).toBeNull();
+
+    // Selecting heavy 27b shows VRAM warning and persists cost_saver_model on Save
+    fireEvent.change(select, { target: { value: 'qwen3.8:27b' } });
+    expect(view.getByTestId('cost-saver-model-warning').textContent).toContain('qwen3.8:27b');
+
+    const saveBtn = view.container.querySelector('button svg.lucide-save')?.closest('button') as HTMLButtonElement;
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+    expect(saveSpy.mock.calls[0][0].cost_saver_model).toBe('qwen3.8:27b');
+  });
+
+  it('shows auto translation batch size (35 for Ollama Cloud/Gemini, 18 for local Ollama) and persists manual selection', async () => {
+    vi.spyOn(api, 'getOllamaStatus').mockResolvedValue({
+      installed: false, running: false, models: [], selected_model: null, recommended_model: 'qwen2.5:7b',
+      download_url: 'https://ollama.com/download', installing: false, step: null, error: null,
+    });
+    vi.spyOn(api, 'estimateCost').mockResolvedValue({
+      duration_seconds: 2700,
+      segments: 630,
+      stages: {},
+      total_cost_usd: 0.06,
+    });
+    vi.spyOn(api, 'checkModels').mockResolvedValue({ results: {}, steps: {} });
+
+    const mixedCatalog: CatalogModel[] = [
+      ...sampleCatalog,
+      {
+        id: 'gemma4:31b',
+        provider: 'ollama',
+        label: 'gemma4:31b',
+        family: 'ollama',
+        preview: false,
+        available: true,
+        key_ids: ['key_ollama_cloud'],
+        is_local: false,
+        thinking: ['default'],
+        default_level: 'default',
+        input_per_m: 0.14,
+        output_per_m: 0.4,
+        supports_media_resolution: false,
+        tasks: ['translation', 'glossary', 'vision'],
+      },
+      {
+        id: 'qwen2.5:7b',
+        provider: 'ollama',
+        label: 'qwen2.5:7b',
+        family: 'ollama',
+        preview: false,
+        available: true,
+        key_ids: ['key_ollama_local'],
+        is_local: true,
+        thinking: ['default'],
+        default_level: 'default',
+        input_per_m: 0,
+        output_per_m: 0,
+        supports_media_resolution: false,
+        tasks: ['translation', 'glossary'],
+      },
+    ];
+    const mixedKeys: ProviderKeyRecord[] = [
+      ...sampleKeys,
+      {
+        id: 'key_ollama_local',
+        provider: 'ollama',
+        label: 'Local Ollama',
+        masked_key: null,
+        has_key: false,
+        base_url: 'http://localhost:11434',
+        is_default: true,
+        source: 'vault',
+      },
+      {
+        id: 'key_ollama_cloud',
+        provider: 'ollama',
+        label: 'Ollama Cloud',
+        masked_key: 'ol-12••••abcd',
+        has_key: true,
+        base_url: 'https://ollama.com',
+        is_default: false,
+        source: 'vault',
+      },
+    ];
+    const mixedProviders: Partial<Record<AIProvider, ProviderSummary>> = {
+      ...sampleProviders,
+      ollama: {
+        provider: 'ollama',
+        configured: true,
+        key_count: 2,
+        default_key_id: 'key_ollama_local',
+        discovered: true,
+      },
+    };
+    useSettingsStore.setState({
+      catalog: mixedCatalog,
+      keys: mixedKeys,
+      providers: mixedProviders,
+      loaded: true,
+    });
+
+    const saveSpy = vi.spyOn(api, 'saveSettings').mockImplementation(async (s) => ({
+      settings: s,
+      catalog: mixedCatalog,
+      providers: mixedProviders,
+      keys: mixedKeys,
+      pricing_checked: '2026-10',
+      pricing_source: 'https://ai.google.dev/gemini-api/docs/pricing',
+    }));
+
+    const view = render(<SettingsScreen />);
+    const batchSelect = view.getByTestId('translation-batch-size-select') as HTMLSelectElement;
+    // Default Google Gemini model shows 35 in Auto label
+    expect(batchSelect.options[0].textContent).toContain('35');
+
+    // Switch Translation to Ollama -> selects gemma4:31b (Cloud) -> Auto stays 35
+    fireEvent.change(view.getByTestId('model-card-translation-provider'), { target: { value: 'ollama' } });
+    fireEvent.change(view.getByTestId('model-card-translation-model'), { target: { value: 'gemma4:31b' } });
+    expect(batchSelect.options[0].textContent).toContain('35');
+
+    // Switch to Local Ollama model qwen2.5:7b -> Auto switches to 18
+    fireEvent.change(view.getByTestId('model-card-translation-model'), { target: { value: 'qwen2.5:7b' } });
+    expect(batchSelect.options[0].textContent).toContain('18');
+
+    // Explicit selection of 50 persists translation_batch_size: 50
+    fireEvent.change(batchSelect, { target: { value: '50' } });
+    const saveBtn = view.container.querySelector('button svg.lucide-save')?.closest('button') as HTMLButtonElement;
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+    expect(saveSpy.mock.calls[0][0].translation_batch_size).toBe(50);
   });
 });

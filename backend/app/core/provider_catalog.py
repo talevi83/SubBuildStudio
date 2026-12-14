@@ -578,11 +578,61 @@ _DEFAULT_CATALOG_SEEDS: Dict[ProviderName, Tuple[str, ...]] = {
         "claude-haiku-4-5",
         "claude-opus-4-1",
     ),
+    "openrouter": (
+        "qwen/qwen3-235b-a22b",
+        "deepseek/deepseek-chat",
+        "google/gemini-2.5-flash",
+    ),
     "ollama": (
         "qwen2.5:7b",
         "qwen2.5vl:7b",
     ),
 }
+
+# Official per-1M-token USD pricing for Ollama Cloud hosted models (ollama.com/pricing)
+_OLLAMA_CLOUD_PRICING: Dict[str, Tuple[float, float]] = {
+    "deepseek-v4.1-flash": (0.30, 1.20),
+    "deepseek-v4-pro": (1.32, 3.96),
+    "gemma4": (0.14, 0.40),
+    "glm-5.3-flash": (0.15, 0.50),
+    "glm-5.4": (1.40, 4.40),
+    "glm-5.3": (1.40, 4.40),
+    "glm-5.2": (1.40, 4.40),
+    "gpt-oss:20b": (0.07, 0.30),
+    "gpt-oss:120b": (0.15, 0.60),
+    "mimo-v2.6-flash": (0.14, 0.28),
+    "mimo-v2.6-pro": (0.435, 0.87),
+    "minimax-m3.1-flash": (0.15, 0.60),
+    "minimax-m3": (0.60, 2.40),
+    "mistral-large-4": (0.70, 2.10),
+    "nemotron-3-super": (0.015, 0.60),
+    "nemotron-3-ultra": (0.10, 3.00),
+    "kimi-k2.6": (0.95, 4.00),
+    "kimi-k2.7-code": (0.95, 4.00),
+    "kimi-k3.1-pro": (2.00, 10.00),
+    "kimi-k3": (3.00, 15.00),
+    "beam": (0.125, 0.40),
+    "clef": (0.24, 0.24),
+    "ergo": (1.10, 3.30),
+    "hy4": (0.834, 2.501),
+    "inkling-2-small": (0.30, 1.00),
+    "muse-spark-open": (1.25, 4.25),
+}
+
+
+def _match_ollama_cloud_price(model_id: str) -> Optional[Tuple[float, float]]:
+    mid = re.sub(r"(?::cloud|-cloud)$", "", (model_id or "").strip().lower())
+    if not mid:
+        return None
+    if mid in _OLLAMA_CLOUD_PRICING:
+        return _OLLAMA_CLOUD_PRICING[mid]
+    best_price: Optional[Tuple[float, float]] = None
+    best_len = -1
+    for prefix, prices in _OLLAMA_CLOUD_PRICING.items():
+        if mid.startswith((prefix + ":", prefix + "-", prefix + ".")) and len(prefix) > best_len:
+            best_price = prices
+            best_len = len(prefix)
+    return best_price
 
 
 def default_catalog_seeds(provider: Optional[ProviderName] = None) -> List[Tuple[ProviderName, str]]:
@@ -602,13 +652,17 @@ def infer_provider_from_model(model_id: str) -> Optional[ProviderName]:
     # Check Ollama markers before cloud prefixes so `gpt-oss:20b` is never misrouted to OpenAI.
     if ":" in mid or mid.endswith("-cloud") or mid.startswith("gpt-oss"):
         return "ollama"
+    if "/" in mid:
+        return "openrouter"
     if mid.startswith("gemini"):
         return "google"
     if mid.startswith(("gpt-", "o1", "o3", "o4", "chatgpt-")):
         return "openai"
     if mid.startswith("claude-"):
         return "anthropic"
-    return None
+    from app.core.model_discovery import lookup_provider_for_model
+
+    return lookup_provider_for_model(mid)
 
 
 def is_chat_candidate(provider: ProviderName, model_id: str) -> bool:
@@ -678,20 +732,38 @@ def _ollama_param_billions(
     model_id: str,
     details: Optional[Dict[str, Any]] = None,
 ) -> Optional[float]:
+    if isinstance(details, dict):
+        raw_param = details.get("parameter_size")
+        if isinstance(raw_param, (int, float)) and not isinstance(raw_param, bool):
+            val = float(raw_param)
+            if val >= 100_000_000:
+                return round(val / 1e9, 2)
+            if val <= 0:
+                raw_param = None
+        elif isinstance(raw_param, str):
+            stripped = raw_param.strip()
+            if stripped.isdigit():
+                val = float(stripped)
+                if val >= 100_000_000:
+                    return round(val / 1e9, 2)
+                if val <= 0:
+                    raw_param = None
     m = _SMALL_PARAM_RE.search((model_id or "").lower())
-    if not m and isinstance(details, dict):
+    if not m and isinstance(details, dict) and details.get("parameter_size") is not None:
         param_size = str(details.get("parameter_size") or "").strip().lower().replace(" ", "")
-        if param_size:
+        if param_size and not param_size.isdigit():
             m = _SMALL_PARAM_RE.search(param_size)
             if not m and param_size.endswith("m"):
                 try:
-                    return float(param_size[:-1]) / 1000.0
+                    val = float(param_size[:-1]) / 1000.0
+                    return val if val > 0 else None
                 except ValueError:
                     pass
     if not m:
         return None
     try:
-        return float(m.group(1))
+        val = float(m.group(1))
+        return val if val > 0 else None
     except ValueError:
         return None
 
@@ -808,7 +880,7 @@ def _benchmark_cost_for_duration(
     # Translation + glossary benchmark
     batch_sz = (
         min(_TRANSLATION_BATCH, 40)
-        if provider in ("openai", "anthropic")
+        if provider in ("openai", "anthropic", "openrouter")
         else (min(_TRANSLATION_BATCH, 30) if provider == "ollama" else _TRANSLATION_BATCH)
     )
     gl_in = _GL_IN_BASE + segments * _GL_IN_PER_SEG
@@ -851,6 +923,7 @@ def pricing_for_model(
     model_id: str,
     day: Optional[date] = None,
     base_url: Optional[str] = None,
+    key_id: Optional[str] = None,
 ) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float], bool]:
     """Return ``(input_per_m, output_per_m, input_long_per_m, output_long_per_m, is_local)``."""
     if provider == "google":
@@ -859,9 +932,31 @@ def pricing_for_model(
             p = g.price_on(day)
             return p.input, p.output, p.input_long, p.output_long, False
     if provider == "ollama":
-        if _is_ollama_cloud_model(model_id, base_url=base_url):
+        effective_base_url = base_url
+        if not effective_base_url:
+            if key_id:
+                from app.core.provider_keys import resolve_secret_key
+
+                resolved = resolve_secret_key("ollama", key_id=key_id, allow_local_ollama_fallback=False)
+                if resolved and resolved.base_url:
+                    effective_base_url = resolved.base_url
+            if not effective_base_url:
+                from app.core.model_discovery import lookup_ollama_base_url_for_model
+
+                effective_base_url = lookup_ollama_base_url_for_model(model_id)
+        if _is_ollama_cloud_model(model_id, base_url=effective_base_url):
+            cloud_price = _match_ollama_cloud_price(model_id)
+            if cloud_price is not None:
+                return cloud_price[0], cloud_price[1], None, None, False
             return None, None, None, None, False
         return 0.0, 0.0, None, None, True
+    if provider == "openrouter":
+        from app.core.model_discovery import lookup_cached_model_pricing
+
+        or_price = lookup_cached_model_pricing("openrouter", model_id)
+        if or_price is not None:
+            return or_price[0], or_price[1], None, None, False
+        return None, None, None, None, False
     rule = _match_rule(provider, model_id)
     if rule is not None:
         in_p, out_p, in_long, out_long, _ = _rule_prices_on(rule, day=day)
@@ -878,6 +973,9 @@ def build_model_entry(
     base_url: Optional[str] = None,
     capabilities: Optional[Sequence[str]] = None,
     details: Optional[Dict[str, Any]] = None,
+    display_label: Optional[str] = None,
+    input_per_m: Optional[float] = None,
+    output_per_m: Optional[float] = None,
     day: Optional[date] = None,
 ) -> Dict[str, Any]:
     """Build a complete UI/API catalog descriptor for any provider model."""
@@ -889,6 +987,10 @@ def build_model_entry(
 
     clean_id = (model_id or "").replace("models/", "").strip()
     in_p, out_p, in_long, out_long, is_local = pricing_for_model(provider, clean_id, day=day, base_url=base_url)
+    if input_per_m is not None and output_per_m is not None:
+        in_p = float(input_per_m)
+        out_p = float(output_per_m)
+        is_local = False
 
     g_info = _gemini_catalog_entry(clean_id) if provider == "google" else None
     rule = _match_rule(provider, clean_id)
@@ -945,13 +1047,30 @@ def build_model_entry(
             rank = 45
         else:
             suitable_tasks = ["translation", "glossary"] + (["vision"] if has_vision else [])
-            if any(k in clean_id.lower() for k in ("qwen2.5", "qwen3", "gemma3", "gemma4", "llama3.3", "mistral", "deepseek", "gpt-oss")):
+            rec_families = ("qwen2.5", "qwen3", "qwen4", "gemma3", "gemma4", "llama3.3", "mistral", "deepseek", "gpt-oss")
+            if is_cloud:
+                rec_families = rec_families + ("glm", "kimi", "mimo", "minimax", "nemotron")
+            if any(k in clean_id.lower() for k in rec_families):
                 recommended_for = list(suitable_tasks)
                 rank = 17 if is_cloud else 21
         if is_cloud:
-            note = "Runs on Ollama Cloud endpoint; billed according to your Ollama Cloud plan."
+            note = "Runs on Ollama Cloud endpoint; billed per token according to your Ollama Cloud plan."
         else:
             note = "Runs 100% locally via Ollama ($0.00 API cost)."
+    elif provider == "openrouter":
+        label = display_label or clean_id
+        family = "openrouter"
+        thinking = ["default", "off", "low", "medium", "high"]
+        default_level = "off"
+        has_vision = bool(capabilities and "vision" in {c.lower() for c in capabilities})
+        suitable_tasks = ["translation", "glossary"] + (["vision"] if has_vision else [])
+        low_id = clean_id.lower()
+        if any(k in low_id for k in ("qwen", "deepseek", "gemma", "gemini", "claude", "gpt-", "mistral")):
+            recommended_for = list(suitable_tasks)
+            rank = 16
+        else:
+            rank = 35
+        note = "Routed via OpenRouter with live per-token pricing."
     elif rule is not None:
         label = rule.label if clean_id == rule.prefixes[0] else f"{rule.label} ({clean_id})"
         low_id = clean_id.lower()
@@ -1002,7 +1121,7 @@ def build_model_entry(
             suitable_tasks = ["translation", "glossary"] + (["vision"] if rule.supports_vision else [])
     else:
         low = clean_id.lower()
-        if provider in ("openai", "anthropic", "google") or _ollama_supports_vision(low, capabilities=capabilities):
+        if provider in ("openai", "anthropic", "google", "openrouter") or _ollama_supports_vision(low, capabilities=capabilities):
             suitable_tasks.append("vision")
         note = "Discovered from your API key; pricing not in built-in table."
 

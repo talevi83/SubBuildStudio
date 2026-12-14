@@ -327,6 +327,7 @@ class TranslateStage(PipelineStage):
         return GeminiTranslator(
             api_key=ctx.gemini_api_key_override,
             model_name=target_model,
+            batch_size=app_settings.translation_batch_size,
             thinking=ctx.gemini_thinking or (app_settings.translation.thinking if same_model else fallback_thinking),
             glossary_model=app_settings.glossary.model,
             glossary_thinking=app_settings.glossary.thinking,
@@ -706,7 +707,8 @@ class TranslateStage(PipelineStage):
             try:
                 from app.core.user_settings import load_settings
 
-                if gendered_target and load_settings().cost_saver_mode and diarization_reliable:
+                user_cfg = load_settings()
+                if gendered_target and user_cfg.cost_saver_mode and diarization_reliable:
                     from app.pipeline.gender_pretag import parse_gender_tag, pretag_gender_hints
 
                     async def _on_local_batch() -> None:
@@ -724,6 +726,7 @@ class TranslateStage(PipelineStage):
                         speakers={k: v for k, v in (speakers_now or {}).items() if k not in untrusted_speakers},
                         addressees=records,
                         context_segments=all_segments,
+                        preferred_model=user_cfg.cost_saver_model,
                     )
                     by_seg_obj = {seg_obj.index: seg_obj for seg_obj in all_segments}
                     for seg_idx, tag in local_hints.items():

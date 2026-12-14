@@ -25,12 +25,13 @@ import {
   Server,
 } from 'lucide-react';
 
-const PROVIDERS: AIProvider[] = ['google', 'openai', 'anthropic', 'ollama'];
+const PROVIDERS: AIProvider[] = ['google', 'openai', 'anthropic', 'openrouter', 'ollama'];
 
 const PROVIDER_KEY_URLS: Record<AIProvider, string> = {
   google: 'https://aistudio.google.com/app/apikey',
   openai: 'https://platform.openai.com/api-keys',
   anthropic: 'https://console.anthropic.com/settings/keys',
+  openrouter: 'https://openrouter.ai/keys',
   ollama: 'https://ollama.com/settings/keys',
 };
 
@@ -38,6 +39,7 @@ const PROVIDER_PLACEHOLDERS: Record<AIProvider, string> = {
   google: 'AIzaSy...',
   openai: 'sk-proj-...',
   anthropic: 'sk-ant-...',
+  openrouter: 'sk-or-v1-...',
   ollama: 'Optional for local (required for Ollama Cloud)',
 };
 

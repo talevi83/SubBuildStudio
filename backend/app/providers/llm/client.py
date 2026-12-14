@@ -14,8 +14,14 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import httpx
 from pydantic import BaseModel
 
-from app.core.model_catalog import UsageTracker
-from app.core.provider_keys import OLLAMA_LOCAL_DEFAULT_URL, ProviderName, resolve_secret_key
+from app.core.model_catalog import UsageTracker, request_cost
+from app.core.provider_keys import (
+    OLLAMA_LOCAL_DEFAULT_URL,
+    OPENROUTER_DEFAULT_URL,
+    ProviderName,
+    ResolvedProviderKey,
+    resolve_secret_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +61,25 @@ class LLMResponse:
     thinking_tokens: int = 0
 
 
+def resolve_ollama_secret_key(
+    model: str,
+    key_id: Optional[str] = None,
+) -> Optional[ResolvedProviderKey]:
+    """Resolve the Ollama credential matching ``key_id`` or inferred from discovered ``model``."""
+    if key_id:
+        return resolve_secret_key("ollama", key_id=key_id, allow_local_ollama_fallback=True)
+    default_key = resolve_secret_key("ollama", key_id=None, allow_local_ollama_fallback=True)
+    from app.core.model_discovery import lookup_ollama_key_id_for_model, ollama_key_has_model
+
+    discovered_kid = lookup_ollama_key_id_for_model(model)
+    if discovered_kid and (default_key is None or default_key.id != discovered_kid):
+        if default_key is None or not ollama_key_has_model(default_key.id, model):
+            alt = resolve_secret_key("ollama", key_id=discovered_kid, allow_local_ollama_fallback=False)
+            if alt is not None:
+                return alt
+    return default_key
+
+
 def resolve_provider_spec(
     provider: ProviderName,
     model: str,
@@ -77,7 +102,11 @@ def resolve_provider_spec(
             flex=flex if provider == "google" else False,
         )
 
-    resolved = resolve_secret_key(provider, key_id=key_id)
+    resolved = (
+        resolve_ollama_secret_key(model, key_id=key_id)
+        if provider == "ollama"
+        else resolve_secret_key(provider, key_id=key_id)
+    )
     if resolved is None:
         raise ValueError(f"No API key configured for provider '{provider}'")
     return ProviderSpec(
@@ -328,6 +357,14 @@ def _openai_reasoning_effort(model_id: str, thinking: str) -> str:
     }.get(lvl, "low")
 
 
+def _openrouter_reasoning_config(thinking: str) -> Dict[str, Any]:
+    """OpenRouter unified `reasoning` object; disable hidden thinking by default on hybrid models."""
+    lvl = (thinking or "default").strip().lower()
+    if lvl in ("low", "medium", "high"):
+        return {"effort": lvl}
+    return {"effort": "none"}
+
+
 async def _call_openai(
     spec: ProviderSpec,
     *,
@@ -341,9 +378,14 @@ async def _call_openai(
     stage: str,
     timeout: float,
 ) -> LLMResponse:
-    root = (spec.base_url or "https://api.openai.com/v1").rstrip("/")
+    default_root = OPENROUTER_DEFAULT_URL if spec.provider == "openrouter" else "https://api.openai.com/v1"
+    root = (spec.base_url or default_root).rstrip("/")
     url = root if root.endswith("/chat/completions") else f"{root}/chat/completions"
     headers = {"Authorization": f"Bearer {spec.api_key}", "Content-Type": "application/json"}
+    if spec.provider == "openrouter":
+        headers["HTTP-Referer"] = "https://github.com/talevi83/SubBuildStudio"
+        headers["X-Title"] = "SubBuild Studio"
+    provider_label = "OpenRouter" if spec.provider == "openrouter" else "OpenAI"
     image_detail = "high" if (media_resolution or "medium").strip().lower() == "high" else "low"
 
     has_images = any(isinstance(p, tuple) for p in pieces)
@@ -363,9 +405,11 @@ async def _call_openai(
         user_content = "\n".join(p for p in pieces if isinstance(p, str))
 
     low_model = spec.model.lower()
-    is_reasoning = low_model.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6"))
-    # OpenAI counts reasoning tokens inside max_completion_tokens; reserve ample headroom
-    effective_cap = max(max_output_tokens, 24576) if is_reasoning else max_output_tokens
+    is_reasoning = spec.provider == "openai" and low_model.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6"))
+    or_reasoning = _openrouter_reasoning_config(spec.thinking) if spec.provider == "openrouter" else None
+    or_thinks = bool(or_reasoning and or_reasoning.get("effort") != "none")
+    # Reasoning models count thinking tokens inside max_completion_tokens; reserve ample headroom
+    effective_cap = max(max_output_tokens, 24576) if (is_reasoning or or_thinks) else max_output_tokens
 
     sys_text = system_instruction + _schema_instruction(schema_cls)
     response_format: Dict[str, Any] = {"type": "json_object"}
@@ -393,16 +437,36 @@ async def _call_openai(
     }
     if is_reasoning:
         payload["reasoning_effort"] = _openai_reasoning_effort(low_model, spec.thinking)
+    elif or_reasoning is not None:
+        payload["reasoning"] = or_reasoning
+        payload["temperature"] = temperature
     else:
         payload["temperature"] = temperature
 
-    try:
-        data = await _post_json_with_retry(url, headers, payload, timeout=timeout, provider_label="OpenAI")
-    except RuntimeError as exc:
-        if response_format.get("type") == "json_schema" and "HTTP 400" in str(exc):
-            fallback_payload = {**payload, "response_format": {"type": "json_object"}}
-            data = await _post_json_with_retry(url, headers, fallback_payload, timeout=timeout, provider_label="OpenAI")
-        else:
+    cur_payload = dict(payload)
+    while True:
+        try:
+            data = await _post_json_with_retry(url, headers, cur_payload, timeout=timeout, provider_label=provider_label)
+            break
+        except RuntimeError as exc:
+            if "HTTP 400" not in str(exc):
+                raise
+            rf = cur_payload.get("response_format")
+            if isinstance(rf, dict) and rf.get("type") == "json_schema":
+                cur_payload = {**cur_payload, "response_format": {"type": "json_object"}}
+                continue
+            rcfg = cur_payload.get("reasoning")
+            if spec.provider == "openrouter" and isinstance(rcfg, dict) and rcfg.get("effort") == "none":
+                effective_cap = max(int(cur_payload.get("max_completion_tokens") or effective_cap), 24576)
+                cur_payload = {
+                    **cur_payload,
+                    "reasoning": {"effort": "low"},
+                    "max_completion_tokens": effective_cap,
+                }
+                continue
+            if spec.provider == "openrouter" and "reasoning" in cur_payload:
+                cur_payload = {k: v for k, v in cur_payload.items() if k != "reasoning"}
+                continue
             raise
     choices = data.get("choices") or []
     choice0 = choices[0] if choices else {}
@@ -412,15 +476,24 @@ async def _call_openai(
     in_tok = int(raw_usage.get("prompt_tokens") or 0)
     out_tok = int(raw_usage.get("completion_tokens") or 0)
     think_tok = int(((raw_usage.get("completion_tokens_details") or {}).get("reasoning_tokens")) or 0)
+    or_cost = float(raw_usage["cost"]) if (spec.provider == "openrouter" and isinstance(raw_usage.get("cost"), (int, float))) else None
     if usage is not None:
-        usage.record_counts(stage, "openai", spec.model, in_tok, max(0, out_tok - think_tok), think_tok)
+        usage.record_counts(
+            stage,
+            spec.provider,
+            spec.model,
+            in_tok,
+            max(0, out_tok - think_tok),
+            think_tok,
+            cost_usd=or_cost,
+        )
     if not text.strip() and finish_reason == "length":
         raise RuntimeError(
-            f"OpenAI {spec.model} exhausted max_completion_tokens ({effective_cap}) before emitting JSON output"
+            f"{provider_label} {spec.model} exhausted max_completion_tokens ({effective_cap}) before emitting JSON output"
         )
     return LLMResponse(
         text=_strip_json_fences(text),
-        provider="openai",
+        provider=spec.provider,
         model=spec.model,
         input_tokens=in_tok,
         output_tokens=max(0, out_tok - think_tok),
@@ -645,8 +718,25 @@ async def _call_ollama(
     sys_content = system_instruction + _schema_instruction(schema_cls)
     est_prompt_tokens = max(1024, (len(sys_content) + len(user_content)) // 3)
     low_model = spec.model.lower()
-    is_thinking_ollama = any(k in low_model for k in ("gpt-oss", "qwen3", "deepseek-r1", "qwq"))
-    effective_predict = max(max_output_tokens, 16384) if is_thinking_ollama else max_output_tokens
+    is_thinking_ollama = any(
+        k in low_model
+        for k in (
+            "gpt-oss", "qwen3", "qwen4", "deepseek", "qwq", "gemma4",
+            "glm-5", "kimi", "mimo", "minimax", "nemotron", "ergo", "muse",
+        )
+    )
+    think_setting: Optional[Union[bool, str]] = None
+    if stage == "check" or (spec.thinking or "default").lower() in ("off", "minimal"):
+        if "gpt-oss" in low_model:
+            think_setting = "low"
+        elif is_thinking_ollama:
+            think_setting = False
+
+    effective_predict = (
+        max(max_output_tokens, 16384)
+        if (is_thinking_ollama and think_setting is not False)
+        else max_output_tokens
+    )
     # Prevent Ollama's default 2k/4k num_ctx from silently truncating the system prompt & schema
     num_ctx = min(32768, max(16384, est_prompt_tokens + effective_predict + 1024))
 
@@ -671,12 +761,16 @@ async def _call_ollama(
             "num_predict": effective_predict,
         },
     }
+    if think_setting is not None:
+        payload["think"] = think_setting
     try:
         data = await _post_json_with_retry(url, headers, payload, timeout=timeout, provider_label="Ollama")
     except RuntimeError as exc:
-        if isinstance(fmt, dict) and "HTTP 400" in str(exc):
-            payload = {**payload, "format": "json"}
-            data = await _post_json_with_retry(url, headers, payload, timeout=timeout, provider_label="Ollama")
+        if "HTTP 400" in str(exc) and (isinstance(fmt, dict) or "think" in payload):
+            fallback_payload = {k: v for k, v in payload.items() if k != "think"}
+            if isinstance(fmt, dict):
+                fallback_payload["format"] = "json"
+            data = await _post_json_with_retry(url, headers, fallback_payload, timeout=timeout, provider_label="Ollama")
         else:
             raise
     msg = data.get("message") or {}
@@ -688,7 +782,15 @@ async def _call_ollama(
     in_tok = int(data.get("prompt_eval_count") or 0)
     out_tok = int(data.get("eval_count") or 0)
     if usage is not None:
-        usage.record_counts(stage, "ollama", spec.model, in_tok, out_tok, 0)
+        exact_cost = request_cost(
+            spec.model,
+            in_tok,
+            out_tok,
+            provider="ollama",
+            key_id=spec.key_id,
+            base_url=spec.base_url,
+        )
+        usage.record_counts(stage, "ollama", spec.model, in_tok, out_tok, 0, cost_usd=exact_cost)
     return LLMResponse(
         text=_strip_json_fences(text),
         provider="ollama",
@@ -759,7 +861,7 @@ async def call_vision_json(
             flex_state=flex_state,
             timeout=timeout,
         )
-    if spec.provider == "openai":
+    if spec.provider in ("openai", "openrouter"):
         return await _call_openai(
             spec,
             system_instruction=system_instruction,
