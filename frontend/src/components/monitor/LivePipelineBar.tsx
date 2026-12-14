@@ -128,12 +128,15 @@ export const LivePipelineBar: React.FC = () => {
     .join('\n');
 
   return (
-    <div className="bg-surface border-b border-line px-6 py-3 shadow-md space-y-2">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-1 flex-1 overflow-x-auto py-1">
+    <div className="bg-surface border-b border-line px-4 py-2 shadow-md space-y-1.5">
+      <div className="flex items-start justify-between gap-3">
+        <div
+          data-testid="pipeline-stages-row"
+          className="flex flex-wrap items-center gap-x-1 gap-y-1.5 flex-1 min-w-0"
+        >
           {isQueued && (
-            <div className="flex items-center gap-2 px-3 py-1.5 me-2 rounded-lg text-xs font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30">
-              <Hourglass className="w-3.5 h-3.5 animate-pulse" />
+            <div className="flex items-center gap-1.5 px-2.5 py-1 me-1.5 rounded-md text-[11px] font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30 flex-shrink-0 whitespace-nowrap">
+              <Hourglass className="w-3.5 h-3.5 animate-pulse flex-shrink-0" />
               {t('monitor.queued')}
             </div>
           )}
@@ -171,7 +174,7 @@ export const LivePipelineBar: React.FC = () => {
                         }
                       : undefined
                   }
-                  className={`relative overflow-hidden flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                  className={`relative overflow-hidden flex-shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-all ${
                     state === 'active'
                       ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/40 shadow-sm'
                       : state === 'done'
@@ -180,7 +183,7 @@ export const LivePipelineBar: React.FC = () => {
                   } ${clickable ? 'cursor-pointer hover:border-indigo-400/60 hover:bg-indigo-500/15' : ''}`}
                 >
                   <Icon
-                    className={`w-3.5 h-3.5 ${
+                    className={`w-3.5 h-3.5 flex-shrink-0 ${
                       state === 'active' ? 'animate-pulse text-indigo-400' : state === 'done' ? 'text-emerald-400' : 'text-zinc-600'
                     }`}
                   />
@@ -206,89 +209,41 @@ export const LivePipelineBar: React.FC = () => {
                     </>
                   )}
                 </div>
-                {idx < stages.length - 1 && <div className="w-3 h-0.5 bg-line flex-shrink-0" />}
+                {idx < stages.length - 1 && <div className="w-2 h-0.5 bg-line flex-shrink-0" />}
               </React.Fragment>
             );
           })}
         </div>
 
-        <div className="flex items-center gap-3 text-xs flex-shrink-0">
-          {activeJob.transcription_provider === 'whisperx' && (
-            <div className="px-2.5 py-1 rounded bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 font-semibold text-[11px]">
-              WhisperX
-            </div>
-          )}
-          {(activeJob.vocal_isolation || activeJob.vocal_isolation_mode === 'on') && (
-            <div
-              className="px-2.5 py-1 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300"
-              title={t('config.vocalIsolationTitle')}
-            >
-              {t('monitor.vocalIsolationBadge')}
-            </div>
-          )}
-          {(activeJob.vocal_isolation_mode === 'auto' || activeJob.comms_boost_mode === 'auto') && (
-            <div
-              className="px-2.5 py-1 rounded bg-teal-500/10 border border-teal-500/30 text-teal-300"
-              title={t('config.commsModeAuto')}
-            >
-              {t('monitor.smartAudioBadge')}
-            </div>
-          )}
-          {(activeJob.comms_boost || activeJob.comms_boost_mode === 'on') && (
-            <div className="px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300" title={t('config.commsTitle')}>
-              📻 {t('monitor.comms')}
-            </div>
-          )}
-          {activeJob.detected_language && (
-            <div className="px-2.5 py-1 rounded bg-sunken border border-line text-zinc-300" title={t('monitor.detectedLanguage')}>
-              {languageLabel(activeJob.detected_language)}
-            </div>
-          )}
-          {isRunning && activeJob.speed_factor ? (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-sunken border border-line text-zinc-300 font-mono">
-              <Zap className="w-3.5 h-3.5 text-amber-400" />
-              <span>{activeJob.speed_factor}x</span>
-            </div>
-          ) : null}
-          {usageTotal ? (
-            <div
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-sunken border border-line text-zinc-300"
-              title={`${t('monitor.geminiCostTitle')}\n${usageLines}`}
-              data-testid="gemini-cost"
-            >
-              <Coins className="w-3.5 h-3.5 text-amber-400" />
-              <span dir="ltr">{t('monitor.geminiCost', { provider: costProvider, cost: formatUsd(usageTotal, language) })}</span>
-            </div>
-          ) : null}
-          <div className="px-2.5 py-1 rounded bg-zinc-800 border border-zinc-700/60 text-zinc-300 font-semibold text-[11px]">
-            {isCuda ? 'CUDA FP16' : 'CPU INT8'}
+        {(canRerunStages || isRunning) && (
+          <div className="flex items-center gap-2 text-xs flex-shrink-0">
+            {canRerunStages && (
+              <button
+                type="button"
+                data-testid="open-rerun-stage-btn"
+                title={t('monitor.rerunStageTitle')}
+                onClick={() => openRerunStageDialog({ useRange: Boolean(waveformRange) })}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  waveformRange
+                    ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35'
+                    : 'bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/35'
+                }`}
+              >
+                <RotateCcw className="w-3.5 h-3.5 flex-shrink-0" />
+                <span>{waveformRange ? t('monitor.rerunStageRangeBtn') : t('monitor.rerunStageBtn')}</span>
+              </button>
+            )}
+            {isRunning && (
+              <button
+                onClick={cancelActiveJob}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 font-medium whitespace-nowrap transition-colors cursor-pointer"
+              >
+                <StopCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                {t('monitor.cancel')}
+              </button>
+            )}
           </div>
-          {canRerunStages && (
-            <button
-              type="button"
-              data-testid="open-rerun-stage-btn"
-              title={t('monitor.rerunStageTitle')}
-              onClick={() => openRerunStageDialog({ useRange: Boolean(waveformRange) })}
-              className={`flex items-center gap-1.5 px-3 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                waveformRange
-                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35'
-                  : 'bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/35'
-              }`}
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>{waveformRange ? t('monitor.rerunStageRangeBtn') : t('monitor.rerunStageBtn')}</span>
-            </button>
-          )}
-          {isRunning && (
-            <button
-              onClick={cancelActiveJob}
-              className="flex items-center gap-1 px-3 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 font-medium transition-colors cursor-pointer"
-            >
-              <StopCircle className="w-3.5 h-3.5" />
-              {t('monitor.cancel')}
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
       <div className="w-full bg-sunken h-1.5 rounded-full overflow-hidden border border-line">
@@ -300,7 +255,68 @@ export const LivePipelineBar: React.FC = () => {
         />
       </div>
 
-      {isRunning && stageMessage && <div className="text-[11px] text-zinc-400 truncate">{stageMessage}</div>}
+      <div
+        data-testid="pipeline-meta-strip"
+        className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+      >
+        {isRunning && stageMessage ? (
+          <div className="text-zinc-400 truncate min-w-0 flex-1">{stageMessage}</div>
+        ) : (
+          <div />
+        )}
+        <div className="flex flex-wrap items-center gap-1.5 ms-auto flex-shrink-0">
+          {activeJob.transcription_provider === 'whisperx' && (
+            <div className="px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 font-semibold">
+              WhisperX
+            </div>
+          )}
+          {(activeJob.vocal_isolation || activeJob.vocal_isolation_mode === 'on') && (
+            <div
+              className="px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300"
+              title={t('config.vocalIsolationTitle')}
+            >
+              {t('monitor.vocalIsolationBadge')}
+            </div>
+          )}
+          {(activeJob.vocal_isolation_mode === 'auto' || activeJob.comms_boost_mode === 'auto') && (
+            <div
+              className="px-2 py-0.5 rounded bg-teal-500/10 border border-teal-500/30 text-teal-300"
+              title={t('config.commsModeAuto')}
+            >
+              {t('monitor.smartAudioBadge')}
+            </div>
+          )}
+          {(activeJob.comms_boost || activeJob.comms_boost_mode === 'on') && (
+            <div className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300" title={t('config.commsTitle')}>
+              📻 {t('monitor.comms')}
+            </div>
+          )}
+          {activeJob.detected_language && (
+            <div className="px-2 py-0.5 rounded bg-sunken border border-line text-zinc-300" title={t('monitor.detectedLanguage')}>
+              {languageLabel(activeJob.detected_language)}
+            </div>
+          )}
+          {isRunning && activeJob.speed_factor ? (
+            <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-sunken border border-line text-zinc-300 font-mono">
+              <Zap className="w-3 h-3 text-amber-400" />
+              <span>{activeJob.speed_factor}x</span>
+            </div>
+          ) : null}
+          {usageTotal ? (
+            <div
+              className="flex items-center gap-1 px-2 py-0.5 rounded bg-sunken border border-line text-zinc-300"
+              title={`${t('monitor.geminiCostTitle')}\n${usageLines}`}
+              data-testid="gemini-cost"
+            >
+              <Coins className="w-3 h-3 text-amber-400" />
+              <span dir="ltr">{t('monitor.geminiCost', { provider: costProvider, cost: formatUsd(usageTotal, language) })}</span>
+            </div>
+          ) : null}
+          <div className="px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700/60 text-zinc-300 font-semibold">
+            {isCuda ? 'CUDA FP16' : 'CPU INT8'}
+          </div>
+        </div>
+      </div>
 
       {activeJob.usage && <UsageSummaryBar usage={activeJob.usage} isRunning={isRunning} language={language} />}
 
@@ -374,11 +390,11 @@ const UsageSummaryBar: React.FC<{ usage: JobUsage; isRunning: boolean; language:
 
   return (
     <div
-      className="p-2.5 rounded-lg bg-sunken/80 border border-line text-xs flex flex-wrap items-center justify-between gap-2"
+      className="px-2.5 py-1.5 rounded-lg bg-sunken/80 border border-line text-[11px] flex flex-wrap items-center justify-between gap-x-2 gap-y-1"
       data-testid="usage-summary-bar"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold text-zinc-200 flex items-center gap-1.5 me-1">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="font-semibold text-zinc-200 flex items-center gap-1.5 me-0.5">
           <Coins className={`w-3.5 h-3.5 ${isRunning ? 'text-indigo-400 animate-pulse' : 'text-amber-400'}`} />
           {isRunning ? t('monitor.usageSummaryLive') : t('monitor.usageSummaryDone')}:
         </span>
@@ -388,7 +404,7 @@ const UsageSummaryBar: React.FC<{ usage: JobUsage; isRunning: boolean; language:
           return (
             <div
               key={m.model}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-surface border border-line text-zinc-200"
+              className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface border border-line text-zinc-200"
               data-testid={`usage-model-${m.model}`}
             >
               <span className="font-mono font-semibold text-indigo-300" dir="ltr">
@@ -398,7 +414,7 @@ const UsageSummaryBar: React.FC<{ usage: JobUsage; isRunning: boolean; language:
               <span className="font-medium">
                 {t('monitor.usageModelTokens', { tokens: total.toLocaleString() })}
               </span>
-              <span className="text-zinc-400 text-[11px]">
+              <span className="text-zinc-400 text-[10px]">
                 ({t('monitor.usageModelBreakdown', {
                   input: m.input_tokens.toLocaleString(),
                   output: m.output_tokens.toLocaleString(),
@@ -410,7 +426,7 @@ const UsageSummaryBar: React.FC<{ usage: JobUsage; isRunning: boolean; language:
               {((m.flex_requests || 0) > 0 || (m.flex_fallbacks || 0) > 0) && (
                 <>
                   <span className="text-zinc-500">·</span>
-                  <span className="text-[11px] text-emerald-300 font-mono" dir="ltr" data-testid={`usage-tier-${m.model}`}>
+                  <span className="text-[10px] text-emerald-300 font-mono" dir="ltr" data-testid={`usage-tier-${m.model}`}>
                     {t('monitor.usageTierBreakdown', {
                       flex: m.flex_requests || 0,
                       fallback: m.flex_fallbacks || 0,
@@ -434,12 +450,12 @@ const UsageSummaryBar: React.FC<{ usage: JobUsage; isRunning: boolean; language:
         })}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         <div
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-surface border border-line text-zinc-300"
+          className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface border border-line text-zinc-300"
           data-testid="usage-local-queries"
         >
-          <Cpu className="w-3.5 h-3.5 text-sky-400" />
+          <Cpu className="w-3 h-3 text-sky-400" />
           <span>
             {local?.model
               ? t('monitor.localAiQueries', { model: local.model, count: localRequests })
@@ -448,7 +464,7 @@ const UsageSummaryBar: React.FC<{ usage: JobUsage; isRunning: boolean; language:
         </div>
 
         <div
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-medium ${
+          className={`flex items-center gap-1 px-2 py-0.5 rounded-md border font-medium ${
             savedTokens > 0
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
               : 'bg-surface border-line text-zinc-400'
@@ -457,7 +473,7 @@ const UsageSummaryBar: React.FC<{ usage: JobUsage; isRunning: boolean; language:
         >
           <span>{t('monitor.localSavedTokens', { tokens: savedTokens.toLocaleString() })}</span>
           {framesFiltered > 0 && (
-            <span className="text-emerald-300/80 text-[11px]">
+            <span className="text-emerald-300/80 text-[10px]">
               {t('monitor.localSavedFrames', { frames: framesFiltered })}
             </span>
           )}

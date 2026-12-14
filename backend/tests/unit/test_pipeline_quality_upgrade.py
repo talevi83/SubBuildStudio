@@ -250,7 +250,11 @@ async def test_locked_glossary_injected_into_all_batches_with_sliding_translated
                     "translations": [
                         {
                             "index": item["id"],
-                            "translated_text": f"שורה מתורגמת מספר {item['id']} בעברית מלאה",
+                            "translated_text": (
+                                "ג׳ון בול מדבר בכנס קורפוס כריסטי!"
+                                if item["id"] == 28
+                                else f"שורה מתורגמת מספר {item['id']} בעברית מלאה"
+                            ),
                             "addressee_form": "",
                         }
                         for item in payload["target_batch"]
@@ -495,10 +499,16 @@ async def test_bug1_voice_gender_orchestral_false_positives_and_contextual_overr
                     })
                 )
             payload = json.loads(contents)
+            per_id = {
+                1: "אדוני, אתה חייב לבוא עכשיו.",
+                2: "אני בעלך והמלך שלך, אדוני.",
+                3: "עמוד מוכן, אבי.",
+                4: "שאלוהים יהיה איתך, בני.",
+            }
             return types.SimpleNamespace(
                 text=json.dumps({
                     "translations": [
-                        {"id": it["id"], "text": "אדוני, אתה חייב לבוא עכשיו.", "addressee_form": "m"}
+                        {"id": it["id"], "text": per_id[it["id"]], "addressee_form": "m"}
                         for it in payload["target_batch"]
                     ]
                 })

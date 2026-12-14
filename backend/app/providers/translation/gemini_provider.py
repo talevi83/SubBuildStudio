@@ -15,6 +15,15 @@ from app.providers.translation.base import (
     TranslatableSegment,
     BatchProgressCallback,
 )
+from app.providers.translation.postprocess import (
+    detect_cue_leakage_indices,
+    enforce_cross_chunk_consistency,
+    has_dual_speaker_lines,
+    has_preserved_dual_speakers,
+    normalize_glossary_terms,
+    repair_dual_speaker_translation,
+    strip_echoed_speaker_label,
+)
 from app.utils.languages import is_rtl, language_code
 from app.utils.rtl_fixer import apply_rtl_fix, strip_directional_marks
 
@@ -119,15 +128,27 @@ class GlossarySchema(BaseModel):
 # Prompt builders
 # =====================================================================
 
+def _format_gender_tag(raw_gender: Any) -> str:
+    g = str(raw_gender or "unknown").strip().lower()
+    if g == "male":
+        return "M (male)"
+    if g == "female":
+        return "F (female)"
+    if g in ("mixed group", "plural"):
+        return "Plural (mixed group)"
+    return g or "unknown"
+
+
 def format_glossary(glossary: Optional[Dict[str, Any]]) -> str:
     if not glossary:
         return ""
     lines = [
         "### LOCKED TERMINOLOGY & CHARACTER GLOSSARY (MANDATORY — 100% CONSISTENCY REQUIRED)",
-        "Use these exact target-language spellings, titles, and translations in EVERY scene and batch from start to finish. "
-        "Never invent alternate transliterations or switch renderings across scenes. If speech recognition phonetically "
-        "distorted a listed character name or domain term in `original_text`, render the locked glossary entry rather than "
-        "transliterating the ASR mishearing literally.",
+        "Use these exact target-language spellings, titles, genders, and translations in EVERY scene and batch from start to finish. "
+        "Never invent alternate transliterations, drift spelling mid-film, or switch between transliteration and literal translation across chunks. "
+        "Apply an entry only where `original_text` actually names it (or an obvious ASR mishearing of that name); never replace a plain pronoun "
+        "or noun (\"you\", \"they\", \"we\", \"guys\") with a glossary name.",
+        "Character gender (M/F) is fixed for the whole film: use it for that character's own 1st-person forms when they speak and for 2nd-person forms when they are addressed.",
     ]
     if glossary.get("summary"):
         lines.append(f"Summary: {glossary['summary']}")
@@ -136,7 +157,7 @@ def format_glossary(glossary: Optional[Dict[str, Any]]) -> str:
         lines.append("Characters:")
         for c in chars:
             note = f" — {c.get('notes')}" if c.get("notes") else ""
-            lines.append(f"- {c.get('name')} → {c.get('target_name') or c.get('name')} ({c.get('gender', 'unknown')}){note}")
+            lines.append(f"- {c.get('name')} → {c.get('target_name') or c.get('name')} ({_format_gender_tag(c.get('gender'))}){note}")
     terms = glossary.get("terms") or []
     if terms:
         lines.append("Terminology:")
@@ -278,8 +299,10 @@ Polish the `target_batch` {target_lang} ASR transcript into clean, broadcast-rea
      - *"Watch out!" / "Look out!"* → **"תיזהר! / תיזהרי! / תיזהרו!"** (never literal *"תסתכל החוצה!"*).
      - *"Make way!"* → **"פנו דרך!"**; *"Stand back!"* → **"זוזו אחורה! / התרחקו!"**; *"Work fast"* → **"עבוד מהר / עבדו מהר"**.
      - *"No way"* → **"אין סיכוי / מה פתאום"**; *"I got you"* → **"תפסתי אותך / אני איתך"** (never *"קיבלתי אותך"*).
+     - **Context-Sensitive Exclamations & Slang:** *"Come on!"* → **"קדימה! / בוא/בואי/בואו!"** in action or urging scenes (use **"נו, באמת / די כבר"** ONLY for sarcasm/disbelief). Translate figurative slang and banter by meaning rather than word-for-word (e.g. *"grease monkeys"* → **"מכונאים / חבר׳ה מהמוסך"**, never *"קופי גריז"*; *"fun meetings"* → natural Hebrew like **"פגישות כיפיות"**).
    - **Genre, Era & Register Fidelity:** Match phrasing to the genre and historical period established in the glossary/context. In historical or period dramas, use authentic, natural elevated/period Hebrew and avoid modern Israeli street slang anachronisms ("אחי", "סבבה", "יאללה"); in contemporary dialogue, preserve authentic spoken register, humor, and uncensored equivalents matching each character's voice.
-   - **Gender & Plurality Resolution (`speaker` vs. `addressee`):** English "you" or gender-neutral verbs must match the **addressee (listener)**, NOT the speaker! Use `speaker`'s gender **ONLY** for 1st-person self-reference ("אני חושב/חושבת", "אני מוכן/מוכנה"). Use `addressee`'s gender and number (or infer the listener from vocatives and adjacent lines in `previous_context`/`target_batch`/`lookahead_context`) for **all 2nd-person forms** ("אתה / את / אתם / אתן", imperatives, adjectives — e.g. a female speaker talking to a man uses feminine 1st-person "אני הולכת" and masculine 2nd-person "אתה בא?"; addressing multiple people or `group (plural)` uses "אתם/אתן"). Ensure full subject-verb-adjective gender and number agreement inside every Hebrew clause.
+   - **Gender & Plurality Resolution (`speaker` vs. `addressee`):** English "you" or gender-neutral verbs must match the **addressee (listener)**, NOT the speaker! Use `speaker`'s gender **ONLY** for 1st-person self-reference ("אני חושב/חושבת", "אני מוכן/מוכנה"). Use `addressee`'s gender and number (or infer the listener from vocatives and adjacent lines in `previous_context`/`target_batch`/`lookahead_context`) for **all 2nd-person forms** ("אתה / את / אתם / אתן", imperatives, adjectives — e.g. a female speaker talking to a man uses feminine 1st-person "אני הולכת" and masculine 2nd-person "אתה בא?"; addressing a named character plus a group such as *"Optimus, Autobots, you alive?"* or `group (plural)` MUST use plural **"אתם חיים?"**). Non-human/robot/alien characters keep their locked glossary gender consistently across the entire film. Use clean modern Israeli spelling (כתיב מלא תקני) with full intra-clause gender/number agreement.
+   - **2nd-Person Plural:** *"you all" / "all of you" / "you guys" / "you both" / "both of you"* address the listeners — keep 2nd person ("אתם/אתן", "כולכם", "שניכם"), never 3rd person ("כולם", "שניהם"): *"You all think..."* → **"כולכם חושבים..."**, *"invite you both"* → **"להזמין את שניכם"**.
    - **Locked Proper Nouns, Recurring Titles & Terms:** Render every character name, recurring title/epithet (e.g., occupational or noble forms of address), place name, and historical/technical term strictly according to the Locked Glossary across all batches, correcting obvious ASR phonetic mishearings back to the locked spelling.
    - **On-screen titles & speaker chyrons (`segment_type` = "ON_SCREEN", or any line wrapped in `[...]`):** translate concisely as an official Hebrew broadcast screen title and keep the square brackets, e.g. `[One week later...]` → `[שבוע לאחר מכן...]`, `[Damascus, Syria]` → `[דמשק, סוריה]`, `[DR. JAN FRANCKE — INTERNATIONAL GPR EXPERT]` → `[ד״ר יאן פרנקה — מומחה בינלאומי ל-GPR]`. Write dates/times the way Israeli broadcasters do.{chyron_sdh_note}
    - **Radio & military comms (`segment_type` = "COMMS", or military/radio terminology in any line):** use authentic IDF/tactical Hebrew radio phrasing, short and clipped, e.g. "Copy that" → "קיבלתי" / "רות", "Over" → "עבור", "Over and out" → "סוף", "Roger" → "רות", "Say again" → "חזור", "Sitrep" → "דו"ח מצב", "Do you copy?" → "שומע?". Keep callsigns as transliterated names.
@@ -338,7 +361,7 @@ Translate the `target_batch` subtitle segments into natural, idiomatic, spoken {
    - **CRITICAL — Never strand 1–2 orphan words across a boundary:** Automatic speech recognition (ASR) sometimes cuts a segment 1–2 words too early or too late (especially in unpunctuated segments). NEVER end a segment with a complete sentence followed by 1–2 dangling words that actually start the next segment's sentence, and NEVER start a segment with the final 1–2 words of the previous segment's sentence followed by a period and a new sentence (e.g. avoid ending segment N with "...אני לא בטוח מה" and starting segment N+1 with "זה. מה לעזאזל זה?"). Keep each complete sentence whole inside the segment where it belongs so the previous sentence ends with its final word and period in segment N, and segment N+1 begins cleanly with its own sentence.
 
 4. **Dialogue, Dual Speakers & Speaker vs. Addressee:**
-   - If a single segment contains two different speakers (whether indicated by leading hyphens, e.g., `- Hello.\\n- Hi.`, or an unpunctuated ASR run-on containing a question/statement and another person's reply), format each speaker's turn on its own line starting with `- ` (`- ...\\n- ...`) so downstream processing can split them into separate single-speaker subtitles.
+   - **MANDATORY Dual-Speaker Preservation (`- `):** Whenever `original_text` contains two hyphen-prefixed speaker lines (e.g., `- Vaguely.\\n- We were wrong.`) or two distinct speakers (whether indicated by leading hyphens or an unpunctuated ASR run-on containing a turn and reply), you MUST output TWO separate lines each starting with `- ` (`- ...\\n- ...`). **NEVER** merge two speaker turns onto one line or drop the leading `- ` prefixes.
    - **`speaker` vs. `addressee` (CRITICAL DISTINCTION):**
      - `speaker` is the person talking. Use `speaker`'s gender **ONLY for 1st-person self-reference** ("I", "I'm", present-tense self verbs/adjectives like "אני חושב/חושבת", "אני מוכן/מוכנה"). **NEVER** conjugate 2nd-person verbs/pronouns ("you", "your", imperatives) according to `speaker`'s gender!
      - A gender written as `male by voice` / `female by voice` is an acoustic estimate, not a fact: when the line or the adjacent dialogue clearly shows otherwise (the speaker is called "my lady"/"sir" by the others, names or describes themselves), follow the dialogue.
@@ -346,6 +369,7 @@ Translate the `target_batch` subtitle segments into natural, idiomatic, spoken {
      - `addressee_guess` (given instead of `addressee` when the listener is likely but not confirmed): follow it unless the line itself or the adjacent dialogue clearly points to a different listener.
      - When neither is tagged on a line, infer who the speaker is talking to from vocative names/titles in the line, who spoke immediately before (`previous_context` / earlier in `target_batch`), and who replies immediately after (`target_batch` / `lookahead_context`).
      - **Stay consistent inside a conversation:** keep the same listener gender/number across consecutive lines of one exchange and never flip between masculine and feminine "you" without a reason in the dialogue. When the listener truly cannot be determined, prefer a natural phrasing that avoids gender-marked 2nd-person forms if one exists.
+     - **Vocatives & two-line cues:** a name called out in the line ("Tessa! Break the glass!") is the listener — use that character's glossary gender. In a `- ...\\n- ...` cue the second line is the other person's reply, so speaker and listener swap between the two lines.
 {addressee_form_rule}
 5. **Segment Types (`segment_type`):**
    - "DIALOGUE": normal speech.
@@ -678,13 +702,17 @@ class GeminiTranslator(BaseTranslator):
             system_prompt = (
                 f"You prepare audiovisual subtitle translators. Read the {source_lang} transcript of a movie/episode and "
                 f"produce an authoritative locked glossary for translating it into {target_lang}:\n"
-                f"1. `characters`: proper character names AND recurring titles/epithets/occupations used as forms of address "
+                f"1. `characters`: all proper character names (including non-human, robot, and alien characters, and ALL named supporting/female characters from the transcript) AND recurring titles/epithets/occupations used as forms of address "
                 f"(e.g. 'Ploughman', 'Sheriff', 'My Lord'), their single locked {target_lang} spelling/rendering, speaker "
                 f"`gender` ('male', 'female', 'mixed group', or 'unknown' carefully inferred from dialogue context, pronouns, "
                 f"names, and honorific titles such as my lord, sir, father, husband, king, priest, son, brother vs lady, madam, "
-                f"mother, wife, queen), and `notes` on role, register, and any suspected ASR mishearings in the transcript.\n"
-                f"2. `terms`: recurring places, estates, factions, ranks, call signs, and historical/period/domain/technical "
-                f"terms (e.g. 'Domesday', 'Corpus Christi') with one consistent {target_lang} translation.\n"
+                f"mother, wife, queen), and `notes` on role, register, common nicknames/short aliases (e.g. 'also called Bee'), and any suspected ASR mishearings in the transcript. "
+                f"Do NOT include generic anonymous SDH role/group tags ('All', 'Both', 'Agent', 'Robot', 'Pilot', 'Soldier 1', 'Man', 'Voice') in `characters`. "
+                f"Never classify a singular person's name or nickname ending in '-s' (e.g. 'Lucky Charms') as 'mixed group'.\n"
+                f"2. `terms`: recurring places, estates, factions, teams, species, brands/products, recurring nicknames, ranks, call signs, acronyms, and historical/period/domain/technical "
+                f"terms (e.g. 'Domesday', 'Corpus Christi') — decide once between transliteration vs. semantic translation and lock one canonical {target_lang} rendering. "
+                f"For countable factions/species, lock singular and plural separately when both occur (e.g. 'Autobot' -> 'רובוטריק' and 'Autobots' -> 'רובוטריקים'). "
+                f"(A recurring nickname keeps one rendering even when it differs from the character's name; an acronym such as 'CIA' is either kept in Latin letters or spelled once, never both.)\n"
                 f"3. `summary` & `register_notes`: genre, historical setting/era, tone, and idiomatic register guidance.\n"
                 f"Include every proper name, title, and term provided in the user's notes. Only include what the transcript "
                 f"or user notes support; mark gender 'unknown' when unsure."
@@ -822,6 +850,8 @@ class GeminiTranslator(BaseTranslator):
                     apply_rtl=do_rtl,
                     report_forms=report_forms,
                     batch_instruction=batch_instruction,
+                    glossary=glossary,
+                    target_lang=target_lang,
                 )
             except TranslationAborted:
                 for seg in segments[start_idx:]:
@@ -838,6 +868,12 @@ class GeminiTranslator(BaseTranslator):
             if on_batch_complete:
                 await on_batch_complete(current_batch, progress_pct)
 
+        enforce_cross_chunk_consistency(
+            segments,
+            glossary,
+            target_lang=target_lang,
+            apply_rtl=do_rtl,
+        )
         return segments
 
     async def _translate_single_batch(
@@ -849,12 +885,16 @@ class GeminiTranslator(BaseTranslator):
         apply_rtl: bool,
         report_forms: bool = False,
         batch_instruction: Optional[str] = None,
+        glossary: Optional[Dict[str, Any]] = None,
+        target_lang: str = "Hebrew",
     ) -> None:
         """Translate one batch. Missing indices are retried; leftovers are flagged as failed."""
         pending = list(target_batch)
         for seg in pending:
             seg.translation_failed = False
         schema = TranslationBatchWithFormResponseSchema if report_forms else TranslationBatchResponseSchema
+        dual_speaker_fallbacks: Dict[int, str] = {}
+        retry_dual_reminder: Optional[str] = None
 
         def _ctx_item(
             seg: TranslatableSegment,
@@ -883,8 +923,9 @@ class GeminiTranslator(BaseTranslator):
 
         for attempt in range(1, self.max_retries + 1):
             payload: Dict[str, Any] = {}
-            if batch_instruction and batch_instruction.strip():
-                payload["batch_instruction"] = batch_instruction.strip()
+            instr_parts = [p.strip() for p in (batch_instruction, retry_dual_reminder) if p and p.strip()]
+            if instr_parts:
+                payload["batch_instruction"] = "\n".join(instr_parts)
             payload["previous_context"] = [_ctx_item(seg, with_translated=True) for seg in prev_context]
             payload["target_batch"] = [_ctx_item(seg, with_meta=True) for seg in pending]
             payload["lookahead_context"] = [_ctx_item(seg) for seg in lookahead_context]
@@ -921,21 +962,64 @@ class GeminiTranslator(BaseTranslator):
                     item.id: str(getattr(item, "addressee_form", "") or "").strip().lower()
                     for item in parsed.translations
                 }
+                leaked_ids = detect_cue_leakage_indices(pending, translation_map) if attempt < self.max_retries else set()
 
                 still_missing = []
+                retry_dual_reminder = None
+                if leaked_ids:
+                    logger.warning(f"Adjacent cue-boundary leakage detected on segment(s) {sorted(leaked_ids)}; retrying")
+                    retry_dual_reminder = (
+                        "CUE BOUNDARY CHECK: Each segment id MUST translate ONLY its own `original_text` — "
+                        "never pull, merge, or duplicate sentences from adjacent cues."
+                    )
                 for seg in pending:
                     raw = strip_directional_marks((translation_map.get(seg.index) or "").strip())
+                    if seg.index in leaked_ids:
+                        if raw:
+                            dual_speaker_fallbacks.setdefault(seg.index, raw)
+                        still_missing.append(seg)
+                        continue
                     if raw and _looks_truncated(seg.original_text, raw):
                         logger.warning(f"Translation of #{seg.index} looks cut off ({raw!r} for "
                                        f"{seg.original_text!r}); asking again")
                         raw = ""
                     if raw:
-                        if self.remove_sdh_speakers and (seg.segment_type or "DIALOGUE") == "DIALOGUE":
-                            raw = _strip_sdh_speaker_prefix(raw)
-                        elif (seg.segment_type or "DIALOGUE") == "ON_SCREEN":
+                        seg_type = seg.segment_type or "DIALOGUE"
+                        if seg_type != "ON_SCREEN":
+                            raw = strip_echoed_speaker_label(
+                                seg.original_text,
+                                raw,
+                                speaker=seg.speaker,
+                                speaker_info=seg.speaker_info,
+                                glossary=glossary,
+                                remove_sdh_speakers=self.remove_sdh_speakers,
+                            )
+                        else:
                             orig_s = (seg.original_text or "").strip()
                             if orig_s.startswith("[") and orig_s.endswith("]") and not (raw.startswith("[") and raw.endswith("]")):
                                 raw = f"[{raw.strip('[]').strip()}]"
+
+                        if seg_type != "ON_SCREEN" and has_dual_speaker_lines(seg.original_text) and not has_preserved_dual_speakers(raw):
+                            repaired, used_heuristic = repair_dual_speaker_translation(seg.original_text, raw)
+                            if used_heuristic and attempt < self.max_retries:
+                                dual_speaker_fallbacks[seg.index] = repaired
+                                retry_dual_reminder = (
+                                    "DUAL-SPEAKER FORMAT CHECK: Preserve two separate lines each starting with '- ' "
+                                    "whenever original_text has two '- ' speaker lines."
+                                )
+                                logger.warning(
+                                    f"Dual-speaker hyphens dropped on #{seg.index} ({raw!r}); retrying"
+                                )
+                                still_missing.append(seg)
+                                continue
+                            raw = repaired
+
+                        raw = normalize_glossary_terms(
+                            seg.original_text,
+                            raw,
+                            glossary,
+                            target_lang=target_lang,
+                        )
                         seg.translated_text = apply_rtl_fix(raw) if apply_rtl else raw
                         form = form_map.get(seg.index)
                         seg.addressee_form = form if form in _ADDRESSEE_FORMS else None
@@ -973,11 +1057,15 @@ class GeminiTranslator(BaseTranslator):
                     await self._translate_single_batch(
                         left, prev_context, right[:self.lookahead_size], system_prompt, apply_rtl, report_forms,
                         batch_instruction=batch_instruction,
+                        glossary=glossary,
+                        target_lang=target_lang,
                     )
                     right_prev = (prev_context + left)[-self.prev_context_size:] if self.prev_context_size > 0 else []
                     await self._translate_single_batch(
                         right, right_prev, lookahead_context, system_prompt, apply_rtl, report_forms,
                         batch_instruction=batch_instruction,
+                        glossary=glossary,
+                        target_lang=target_lang,
                     )
                     return
                 if attempt < self.max_retries:
@@ -986,7 +1074,21 @@ class GeminiTranslator(BaseTranslator):
                         delay *= 8
                     await asyncio.sleep(delay)
 
-        logger.error(f"Giving up on {len(pending)} segment(s) in this batch; flagged as failed")
+        still_failed = 0
         for seg in pending:
-            seg.translated_text = None
-            seg.translation_failed = True
+            fallback = dual_speaker_fallbacks.get(seg.index)
+            if fallback:
+                normalized = normalize_glossary_terms(
+                    seg.original_text,
+                    fallback,
+                    glossary,
+                    target_lang=target_lang,
+                )
+                seg.translated_text = apply_rtl_fix(normalized) if apply_rtl else normalized
+                seg.translation_failed = False
+            else:
+                seg.translated_text = None
+                seg.translation_failed = True
+                still_failed += 1
+        if still_failed:
+            logger.error(f"Giving up on {still_failed} segment(s) in this batch; flagged as failed")

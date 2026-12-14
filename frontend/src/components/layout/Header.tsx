@@ -17,7 +17,7 @@ export const Header: React.FC = () => {
   const Icon = inSettings ? Settings : inHelp ? HelpCircle : Film;
 
   return (
-    <header className="h-14 border-b border-line bg-sunken px-6 flex items-center justify-between flex-shrink-0">
+    <header className="h-11 border-b border-line bg-sunken px-4 flex items-center justify-between flex-shrink-0">
       <div className="flex items-center gap-3 min-w-0">
         <Icon className="w-4 h-4 text-zinc-400 flex-shrink-0" />
         <span className="text-sm font-semibold text-zinc-200 truncate">

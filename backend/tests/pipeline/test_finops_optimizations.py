@@ -143,10 +143,16 @@ async def test_gemini_translator_prunes_glossary_per_batch():
         def generate_content(self, model, contents, config):
             seen_instructions.append(config.system_instruction)
             payload = json.loads(contents)
+            per_id = {
+                1: "סלאטרי נמצא על גשר הפיקוד.",
+                2: "שמרו על המסלול הנוכחי.",
+                3: "ברק ירד אל חדר המנועים.",
+                4: "כן המפקד, מיד.",
+            }
             return types.SimpleNamespace(
                 text=json.dumps({
                     "translations": [
-                        {"index": it["id"], "translated_text": f"תרגום מלא של שורה מספר {it['id']}"}
+                        {"index": it["id"], "translated_text": per_id[it["id"]]}
                         for it in payload["target_batch"]
                     ]
                 })
