@@ -15,7 +15,12 @@ import httpx
 from pydantic import BaseModel
 
 from app.core.model_catalog import UsageTracker
-from app.core.provider_keys import OLLAMA_LOCAL_DEFAULT_URL, ProviderName, resolve_secret_key
+from app.core.provider_keys import (
+    OLLAMA_LOCAL_DEFAULT_URL,
+    ProviderName,
+    ResolvedProviderKey,
+    resolve_secret_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +60,25 @@ class LLMResponse:
     thinking_tokens: int = 0
 
 
+def resolve_ollama_secret_key(
+    model: str,
+    key_id: Optional[str] = None,
+) -> Optional[ResolvedProviderKey]:
+    """Resolve the Ollama credential matching ``key_id`` or inferred from discovered ``model``."""
+    if key_id:
+        return resolve_secret_key("ollama", key_id=key_id, allow_local_ollama_fallback=True)
+    default_key = resolve_secret_key("ollama", key_id=None, allow_local_ollama_fallback=True)
+    from app.core.model_discovery import lookup_ollama_key_id_for_model, ollama_key_has_model
+
+    discovered_kid = lookup_ollama_key_id_for_model(model)
+    if discovered_kid and (default_key is None or default_key.id != discovered_kid):
+        if default_key is None or not ollama_key_has_model(default_key.id, model):
+            alt = resolve_secret_key("ollama", key_id=discovered_kid, allow_local_ollama_fallback=False)
+            if alt is not None:
+                return alt
+    return default_key
+
+
 def resolve_provider_spec(
     provider: ProviderName,
     model: str,
@@ -77,7 +101,11 @@ def resolve_provider_spec(
             flex=flex if provider == "google" else False,
         )
 
-    resolved = resolve_secret_key(provider, key_id=key_id)
+    resolved = (
+        resolve_ollama_secret_key(model, key_id=key_id)
+        if provider == "ollama"
+        else resolve_secret_key(provider, key_id=key_id)
+    )
     if resolved is None:
         raise ValueError(f"No API key configured for provider '{provider}'")
     return ProviderSpec(
@@ -645,8 +673,25 @@ async def _call_ollama(
     sys_content = system_instruction + _schema_instruction(schema_cls)
     est_prompt_tokens = max(1024, (len(sys_content) + len(user_content)) // 3)
     low_model = spec.model.lower()
-    is_thinking_ollama = any(k in low_model for k in ("gpt-oss", "qwen3", "deepseek-r1", "qwq"))
-    effective_predict = max(max_output_tokens, 16384) if is_thinking_ollama else max_output_tokens
+    is_thinking_ollama = any(
+        k in low_model
+        for k in (
+            "gpt-oss", "qwen3", "qwen4", "deepseek", "qwq", "gemma4",
+            "glm-5", "kimi", "mimo", "minimax", "nemotron", "ergo", "muse",
+        )
+    )
+    think_setting: Optional[Union[bool, str]] = None
+    if stage == "check" or (spec.thinking or "default").lower() in ("off", "minimal"):
+        if "gpt-oss" in low_model:
+            think_setting = "low"
+        elif is_thinking_ollama:
+            think_setting = False
+
+    effective_predict = (
+        max(max_output_tokens, 16384)
+        if (is_thinking_ollama and think_setting is not False)
+        else max_output_tokens
+    )
     # Prevent Ollama's default 2k/4k num_ctx from silently truncating the system prompt & schema
     num_ctx = min(32768, max(16384, est_prompt_tokens + effective_predict + 1024))
 
@@ -671,12 +716,16 @@ async def _call_ollama(
             "num_predict": effective_predict,
         },
     }
+    if think_setting is not None:
+        payload["think"] = think_setting
     try:
         data = await _post_json_with_retry(url, headers, payload, timeout=timeout, provider_label="Ollama")
     except RuntimeError as exc:
-        if isinstance(fmt, dict) and "HTTP 400" in str(exc):
-            payload = {**payload, "format": "json"}
-            data = await _post_json_with_retry(url, headers, payload, timeout=timeout, provider_label="Ollama")
+        if "HTTP 400" in str(exc) and (isinstance(fmt, dict) or "think" in payload):
+            fallback_payload = {k: v for k, v in payload.items() if k != "think"}
+            if isinstance(fmt, dict):
+                fallback_payload["format"] = "json"
+            data = await _post_json_with_retry(url, headers, fallback_payload, timeout=timeout, provider_label="Ollama")
         else:
             raise
     msg = data.get("message") or {}

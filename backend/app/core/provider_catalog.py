@@ -608,7 +608,9 @@ def infer_provider_from_model(model_id: str) -> Optional[ProviderName]:
         return "openai"
     if mid.startswith("claude-"):
         return "anthropic"
-    return None
+    from app.core.model_discovery import lookup_provider_for_model
+
+    return lookup_provider_for_model(mid)
 
 
 def is_chat_candidate(provider: ProviderName, model_id: str) -> bool:
@@ -678,20 +680,38 @@ def _ollama_param_billions(
     model_id: str,
     details: Optional[Dict[str, Any]] = None,
 ) -> Optional[float]:
+    if isinstance(details, dict):
+        raw_param = details.get("parameter_size")
+        if isinstance(raw_param, (int, float)) and not isinstance(raw_param, bool):
+            val = float(raw_param)
+            if val >= 100_000_000:
+                return round(val / 1e9, 2)
+            if val <= 0:
+                raw_param = None
+        elif isinstance(raw_param, str):
+            stripped = raw_param.strip()
+            if stripped.isdigit():
+                val = float(stripped)
+                if val >= 100_000_000:
+                    return round(val / 1e9, 2)
+                if val <= 0:
+                    raw_param = None
     m = _SMALL_PARAM_RE.search((model_id or "").lower())
-    if not m and isinstance(details, dict):
+    if not m and isinstance(details, dict) and details.get("parameter_size") is not None:
         param_size = str(details.get("parameter_size") or "").strip().lower().replace(" ", "")
-        if param_size:
+        if param_size and not param_size.isdigit():
             m = _SMALL_PARAM_RE.search(param_size)
             if not m and param_size.endswith("m"):
                 try:
-                    return float(param_size[:-1]) / 1000.0
+                    val = float(param_size[:-1]) / 1000.0
+                    return val if val > 0 else None
                 except ValueError:
                     pass
     if not m:
         return None
     try:
-        return float(m.group(1))
+        val = float(m.group(1))
+        return val if val > 0 else None
     except ValueError:
         return None
 
@@ -945,7 +965,10 @@ def build_model_entry(
             rank = 45
         else:
             suitable_tasks = ["translation", "glossary"] + (["vision"] if has_vision else [])
-            if any(k in clean_id.lower() for k in ("qwen2.5", "qwen3", "gemma3", "gemma4", "llama3.3", "mistral", "deepseek", "gpt-oss")):
+            rec_families = ("qwen2.5", "qwen3", "qwen4", "gemma3", "gemma4", "llama3.3", "mistral", "deepseek", "gpt-oss")
+            if is_cloud:
+                rec_families = rec_families + ("glm", "kimi", "mimo", "minimax", "nemotron")
+            if any(k in clean_id.lower() for k in rec_families):
                 recommended_for = list(suitable_tasks)
                 rank = 17 if is_cloud else 21
         if is_cloud:

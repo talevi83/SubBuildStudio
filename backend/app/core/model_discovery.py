@@ -140,6 +140,64 @@ def get_live_providers() -> set[str]:
     }
 
 
+def _norm_model_id(model_id: str) -> str:
+    return (model_id or "").replace("models/", "").strip().lower()
+
+
+def _is_non_local_url(url: Optional[str]) -> bool:
+    raw = (url or "").strip().lower()
+    if not raw:
+        return False
+    return not any(h in raw for h in ("localhost", "127.0.0.1", "[::1]", "host.docker.internal"))
+
+
+def ollama_key_has_model(key_id: str, model_id: str) -> bool:
+    """Return True if cached discovery for ``('ollama', key_id)`` contains ``model_id``."""
+    clean = _norm_model_id(model_id)
+    if not clean or not key_id:
+        return False
+    entry = _cache.get(("ollama", key_id))
+    if not entry or entry.get("error") is not None:
+        return False
+    return any(_norm_model_id(mid) == clean for mid, _ in (entry.get("models") or []))
+
+
+def lookup_provider_for_model(model_id: str) -> Optional[ProviderName]:
+    """Infer provider from live cached discovery entries without performing network calls."""
+    clean = _norm_model_id(model_id)
+    if not clean:
+        return None
+    for (prov, _kid), entry in list(_cache.items()):
+        if not entry or entry.get("error") is not None:
+            continue
+        for mid, _ in entry.get("models") or []:
+            if _norm_model_id(mid) == clean:
+                return prov  # type: ignore[return-value]
+    return None
+
+
+def lookup_ollama_key_id_for_model(model_id: str) -> Optional[str]:
+    """Find the best cached Ollama key_id for ``model_id``, preferring Cloud endpoints when matched."""
+    clean = _norm_model_id(model_id)
+    if not clean:
+        return None
+    matches: List[Tuple[str, bool]] = []
+    for (prov, kid), entry in list(_cache.items()):
+        if prov != "ollama" or not entry or entry.get("error") is not None:
+            continue
+        for mid, meta in entry.get("models") or []:
+            if _norm_model_id(mid) == clean:
+                base_url = meta.get("base_url") if isinstance(meta, dict) else None
+                matches.append((kid, _is_non_local_url(base_url)))
+                break
+    if not matches:
+        return None
+    for kid, is_cloud in matches:
+        if is_cloud:
+            return kid
+    return matches[0][0]
+
+
 def _fetch_google_models_sync(api_key: str) -> List[Tuple[str, Dict[str, Any]]]:
     from google import genai
 

@@ -232,9 +232,13 @@ async def check_models(req: CheckRequest):
                 return step, call.model, (str(e)[:400] or type(e).__name__)
 
         # Non-Google provider or explicit vault key_id
-        from app.providers.llm import ProviderSpec, call_text_json, call_vision_json
+        from app.providers.llm import ProviderSpec, call_text_json, call_vision_json, resolve_ollama_secret_key
 
-        resolved = resolve_secret_key(call.provider, key_id=call.key_id, allow_local_ollama_fallback=(call.provider == "ollama"))
+        resolved = (
+            resolve_ollama_secret_key(call.model, key_id=call.key_id)
+            if call.provider == "ollama"
+            else resolve_secret_key(call.provider, key_id=call.key_id, allow_local_ollama_fallback=False)
+        )
         if resolved is None or (call.provider != "ollama" and not resolved.api_key):
             return step, call.model, f"No API key configured for provider '{call.provider}'"
 

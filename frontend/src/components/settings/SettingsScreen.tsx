@@ -33,7 +33,7 @@ import {
   SettingsWidgetManager,
 } from './SettingsWidgetShell';
 import {
-  ArrowLeft, AlertTriangle, Brain, Bug, ChevronDown, ChevronUp, Coins, LayoutGrid, Lightbulb, Moon, Plus, RefreshCw, Sun, Save, Loader2, Check, ExternalLink, PlugZap, CheckCircle2, XCircle,
+  ArrowLeft, AlertTriangle, Brain, Bug, ChevronDown, ChevronUp, Coins, LayoutGrid, Lightbulb, Moon, Plus, RefreshCw, Search, Sun, Save, Loader2, Check, ExternalLink, PlugZap, CheckCircle2, X, XCircle,
   Hourglass, ScrollText, Stethoscope, Download, Cpu, Terminal, Sparkles,
 } from 'lucide-react';
 
@@ -54,6 +54,48 @@ const UPDATE_SKIP_MESSAGES: Record<string, MessageKey> = {
   installer_managed: 'settings.updater.installerManaged',
 };
 const AI_PROVIDERS: AIProvider[] = ['google', 'openai', 'anthropic', 'ollama'];
+
+function isOllamaCloudKey(k: ProviderKeyRecord): boolean {
+  if (k.provider !== 'ollama' || !k.base_url) return false;
+  try {
+    const host = new URL(k.base_url).hostname.toLowerCase();
+    return host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '[::1]' && !host.endsWith('.localhost');
+  } catch {
+    const low = k.base_url.toLowerCase();
+    return !low.includes('localhost') && !low.includes('127.0.0.1') && !low.includes('::1');
+  }
+}
+
+function formatKeyOptionLabel(k: ProviderKeyRecord): string {
+  if (k.provider !== 'ollama') {
+    return `${k.label}${k.masked_key ? ` (${k.masked_key})` : ''}`;
+  }
+  const tag = isOllamaCloudKey(k) ? 'Cloud' : 'Local';
+  let host = '';
+  if (k.base_url) {
+    try {
+      host = new URL(k.base_url).host;
+    } catch {
+      host = k.base_url;
+    }
+  }
+  const details = [host ? `${tag} · ${host}` : tag, k.masked_key].filter(Boolean).join(' · ');
+  return details ? `${k.label} (${details})` : k.label;
+}
+
+function resolveOllamaKeyIdForModel(
+  model: CatalogModel | undefined,
+  currentKeyId: string | null | undefined,
+  providers: Partial<Record<AIProvider, ProviderSummary>>,
+): string | null {
+  if (!model?.key_ids?.length) return currentKeyId || null;
+  if (currentKeyId && model.key_ids.includes(currentKeyId)) return currentKeyId;
+  const defaultKeyId = providers.ollama?.default_key_id;
+  if (model.is_local && defaultKeyId && model.key_ids.includes(defaultKeyId)) {
+    return null;
+  }
+  return model.key_ids[0];
+}
 
 function filterModelsForStepAndKey(
   catalog: CatalogModel[],
@@ -76,6 +118,10 @@ function filterModelsForStepAndKey(
   }
 
   if (liveForProvider || providerSummary?.discovered) {
+    // When Ollama has no explicit key filter, surface BOTH Local and Cloud models together
+    if (provider === 'ollama' && !keyId) {
+      return stepCapable.filter((m) => !!m.available);
+    }
     const effectiveKeyId = keyId || providerSummary?.default_key_id || '';
     const keyObj = effectiveKeyId ? providerKeys.find((k) => k.id === effectiveKeyId) : undefined;
     const keyChecked = keyObj ? keyObj.discovered_count !== null && keyObj.discovered_count !== undefined : false;
@@ -301,6 +347,8 @@ const PriceLine: React.FC<{ model?: CatalogModel; flex?: boolean; step: Step }> 
     <div className="space-y-1 text-[11px]" data-testid={`model-card-${step}-pricing`}>
       {model.is_local ? (
         <p className="text-emerald-300 font-medium">{t('settings.localFreeTag')}</p>
+      ) : model.provider === 'ollama' && model.input_per_m == null ? (
+        <p className="text-indigo-300 font-medium">{t('settings.ollamaCloudPlanTag')}</p>
       ) : model.input_per_m != null && model.output_per_m != null ? (
         <p className="text-zinc-300">
           {factor !== 1 && <span className="text-emerald-400 font-medium">{t('settings.flexTag')}: </span>}
@@ -398,9 +446,22 @@ const ModelCard: React.FC<{
   const t = useT();
   const testId = `model-card-${step}`;
   const activeProvider: AIProvider = value.provider || 'google';
+  const [modelSearch, setModelSearch] = useState('');
   const providerKeys = keys.filter((k) => k.provider === activeProvider);
   // Strict filtering: only models available to the active key AND capable of this pipeline step
   const options = filterModelsForStepAndKey(catalog, providers, keys, activeProvider, step, value.key_id);
+  const trimmedSearch = modelSearch.trim();
+  const searchQuery = trimmedSearch.toLowerCase();
+  const filteredOptions = searchQuery
+    ? options.filter((m) => {
+        const originTokens = m.is_local ? 'local מקומי' : 'cloud ענן';
+        return (
+          m.id.toLowerCase().includes(searchQuery) ||
+          m.label.toLowerCase().includes(searchQuery) ||
+          originTokens.includes(searchQuery)
+        );
+      })
+    : options;
   const info =
     options.find((m) => m.id === value.model) ||
     (value.model
@@ -415,6 +476,7 @@ const ModelCard: React.FC<{
     catalog.some((m) => (m.provider || 'google') === activeProvider && m.available);
 
   const handleKeyChange = (nextKeyIdRaw: string) => {
+    setModelSearch('');
     const nextKeyId = nextKeyIdRaw || null;
     const nextOptions = filterModelsForStepAndKey(catalog, providers, keys, activeProvider, step, nextKeyId);
     const keepCurrent = !!value.model && nextOptions.some((m) => m.id === value.model);
@@ -473,6 +535,7 @@ const ModelCard: React.FC<{
               aria-label={`${title} — ${t('settings.providerLabel')}`}
               data-testid={`${testId}-provider`}
               onChange={(e) => {
+                setModelSearch('');
                 const nextProv = e.target.value as AIProvider;
                 const best = pickBestModelForProvider(catalog, providers, keys, nextProv, step);
                 const nextModel = best?.id || '';
@@ -493,7 +556,7 @@ const ModelCard: React.FC<{
                 onChange({
                   provider: nextProv,
                   model: nextModel,
-                  key_id: null,
+                  key_id: nextProv === 'ollama' ? resolveOllamaKeyIdForModel(best, null, providers) : null,
                   thinking: nextThinking,
                   flex: nextProv === 'google' && !!value.flex && best?.supports_flex !== false,
                 });
@@ -540,63 +603,158 @@ const ModelCard: React.FC<{
                 className={selectClass}
                 disabled={providerKeys.length === 0}
               >
-                <option value="">{t('settings.keyDefaultAuto')}</option>
+                <option value="">
+                  {activeProvider === 'ollama' && providerKeys.length > 1
+                    ? t('settings.keyAllOllamaAuto')
+                    : t('settings.keyDefaultAuto')}
+                </option>
                 {providerKeys.map((k) => (
                   <option key={k.id} value={k.id}>
-                    {k.label} {k.masked_key ? `(${k.masked_key})` : ''}
+                    {formatKeyOptionLabel(k)}
                   </option>
                 ))}
               </select>
             </label>
           )}
 
-          <label className="text-[11px] text-zinc-400 space-y-1 sm:col-span-2">
-            <span className="block font-medium">{t('settings.model')}</span>
-            <select
-              value={options.some((m) => m.id === value.model) ? value.model : (options.length === 0 ? value.model : '')}
-              aria-label={`${title} — ${t('settings.model')}`}
-              data-testid={`${testId}-model`}
-              disabled={options.length === 0 && !value.model}
-              onChange={(e) => {
-                const next = options.find((m) => m.id === e.target.value);
-                const nextLevels = next?.thinking || ['default'];
-                let thinking: ThinkingLevel = 'default';
-                if (value.thinking !== 'default' && nextLevels.includes(value.thinking)) {
-                  thinking = value.thinking;
-                } else if (step !== 'glossary') {
-                  for (const pref of ['minimal', 'low', 'off'] as ThinkingLevel[]) {
-                    if (nextLevels.includes(pref)) {
-                      thinking = pref;
-                      break;
+          <div className="text-[11px] text-zinc-400 space-y-1.5 sm:col-span-2">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor={`${testId}-model-select`} className="block font-medium">
+                {t('settings.model')}
+              </label>
+              {searchQuery && (
+                <span className="text-[10px] text-zinc-500">
+                  {t('settings.modelSearchCount', { shown: filteredOptions.length, total: options.length })}
+                </span>
+              )}
+            </div>
+            {(options.length >= 4 || modelSearch.length > 0) && (
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-zinc-500 absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none" />
+                <input
+                  type="text"
+                  value={modelSearch}
+                  onChange={(e) => setModelSearch(e.target.value)}
+                  placeholder={t('settings.modelSearchPlaceholder')}
+                  aria-label={`${title} — ${t('settings.modelSearchPlaceholder')}`}
+                  data-testid={`${testId}-model-search`}
+                  className="w-full bg-sunken border border-line rounded-lg ps-8 pe-7 py-1 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
+                />
+                {modelSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setModelSearch('')}
+                    data-testid={`${testId}-model-search-clear`}
+                    aria-label="Clear search"
+                    className="absolute top-1/2 -translate-y-1/2 end-2 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+            {(() => {
+              const inFiltered = filteredOptions.some((m) => m.id === value.model);
+              const customSelected = !!value.model && !options.some((m) => m.id === value.model);
+              const showFallbackValue = customSelected || (filteredOptions.length === 0 && !!value.model);
+              const selectValue = inFiltered ? value.model : showFallbackValue ? value.model : '';
+              const cloudOpts = activeProvider === 'ollama' ? filteredOptions.filter((m) => !m.is_local) : [];
+              const localOpts = activeProvider === 'ollama' ? filteredOptions.filter((m) => !!m.is_local) : [];
+              return (
+                <select
+                  id={`${testId}-model-select`}
+                  value={selectValue}
+                  aria-label={`${title} — ${t('settings.model')}`}
+                  data-testid={`${testId}-model`}
+                  disabled={filteredOptions.length === 0 && !value.model}
+                  onChange={(e) => {
+                    const next = options.find((m) => m.id === e.target.value);
+                    const nextLevels = next?.thinking || ['default'];
+                    let thinking: ThinkingLevel = 'default';
+                    if (value.thinking !== 'default' && nextLevels.includes(value.thinking)) {
+                      thinking = value.thinking;
+                    } else if (step !== 'glossary') {
+                      for (const pref of ['minimal', 'low', 'off'] as ThinkingLevel[]) {
+                        if (nextLevels.includes(pref)) {
+                          thinking = pref;
+                          break;
+                        }
+                      }
                     }
-                  }
-                }
-                onChange({
-                  ...value,
-                  provider: activeProvider,
-                  model: e.target.value,
-                  thinking,
-                  flex: activeProvider === 'google' && !!value.flex && next?.supports_flex !== false,
-                });
-              }}
-              className={selectClass}
-            >
-              {options.map((m) => (
-                <option key={`${activeProvider}:${m.id}`} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-              {options.length > 0 && !options.some((m) => m.id === value.model) && (
-                <option value="">—</option>
-              )}
-              {options.length === 0 && value.model && (
-                <option value={value.model}>{value.model}</option>
-              )}
-              {options.length === 0 && !value.model && (
-                <option value="">—</option>
-              )}
-            </select>
-          </label>
+                    onChange({
+                      ...value,
+                      provider: activeProvider,
+                      model: e.target.value,
+                      key_id:
+                        activeProvider === 'ollama'
+                          ? resolveOllamaKeyIdForModel(next, value.key_id, providers)
+                          : value.key_id,
+                      thinking,
+                      flex: activeProvider === 'google' && !!value.flex && next?.supports_flex !== false,
+                    });
+                  }}
+                  className={selectClass}
+                >
+                  {cloudOpts.length > 0 && localOpts.length > 0 ? (
+                    <>
+                      <optgroup label="Ollama Cloud">
+                        {cloudOpts.map((m) => (
+                          <option key={`${activeProvider}:cloud:${m.id}`} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Ollama Local">
+                        {localOpts.map((m) => (
+                          <option key={`${activeProvider}:local:${m.id}`} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    </>
+                  ) : (
+                    filteredOptions.map((m) => (
+                      <option key={`${activeProvider}:${m.id}`} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))
+                  )}
+                  {filteredOptions.length > 0 && !inFiltered && !customSelected && (
+                    <option value="">—</option>
+                  )}
+                  {showFallbackValue && (
+                    <option value={value.model}>{value.model}</option>
+                  )}
+                  {filteredOptions.length === 0 && !value.model && (
+                    <option value="">—</option>
+                  )}
+                </select>
+              );
+            })()}
+            {searchQuery.length > 0 && filteredOptions.length === 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <p data-testid={`${testId}-model-search-empty`} className="text-[11px] text-zinc-400">
+                  {t('settings.modelSearchNoMatch', { query: trimmedSearch })}
+                </p>
+                <button
+                  type="button"
+                  data-testid={`${testId}-use-custom-model`}
+                  onClick={() => {
+                    onChange({
+                      ...value,
+                      provider: activeProvider,
+                      model: trimmedSearch,
+                      thinking: 'default',
+                    });
+                    setModelSearch('');
+                  }}
+                  className="px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-[11px] text-indigo-300 font-medium cursor-pointer transition-colors"
+                >
+                  {t('settings.useCustomModel', { model: trimmedSearch })}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         {((activeProvider === 'google' && providerKeys.length > 1) || (activeProvider !== 'google' && levels.length > 1)) && (
@@ -610,10 +768,14 @@ const ModelCard: React.FC<{
               className={selectClass}
               disabled={providerKeys.length === 0}
             >
-              <option value="">{t('settings.keyDefaultAuto')}</option>
+              <option value="">
+                {activeProvider === 'ollama' && providerKeys.length > 1
+                  ? t('settings.keyAllOllamaAuto')
+                  : t('settings.keyDefaultAuto')}
+              </option>
               {providerKeys.map((k) => (
                 <option key={k.id} value={k.id}>
-                  {k.label} {k.masked_key ? `(${k.masked_key})` : ''}
+                  {formatKeyOptionLabel(k)}
                 </option>
               ))}
             </select>
@@ -862,23 +1024,26 @@ export const SettingsScreen: React.FC = () => {
   };
   const applyProviderToAll = (provider: AIProvider) => {
     if (!draft) return;
-    const sharedKeyId = draft.translation.provider === provider ? draft.translation.key_id : null;
+    const sharedKeyId =
+      draft.translation.provider === provider && provider !== 'ollama' ? draft.translation.key_id : null;
     const trBest = pickBestModelForProvider(catalog, providers, keys, provider, 'translation', sharedKeyId);
     const glBest = pickBestModelForProvider(catalog, providers, keys, provider, 'glossary', sharedKeyId);
     const viBest = pickBestModelForProvider(catalog, providers, keys, provider, 'vision', sharedKeyId);
+    const stepKey = (best: CatalogModel | undefined) =>
+      provider === 'ollama' ? resolveOllamaKeyIdForModel(best, sharedKeyId, providers) : sharedKeyId;
     setDraft({
       ...draft,
       translation: {
         provider,
         model: trBest?.id || '',
-        key_id: sharedKeyId,
+        key_id: stepKey(trBest),
         thinking: provider === 'google' ? 'low' : 'default',
         flex: false,
       },
       glossary: {
         provider,
         model: glBest?.id || trBest?.id || '',
-        key_id: sharedKeyId,
+        key_id: stepKey(glBest || trBest),
         thinking: provider === 'google' ? 'low' : 'default',
         flex: false,
       },
@@ -887,7 +1052,7 @@ export const SettingsScreen: React.FC = () => {
             vision: {
               provider,
               model: viBest.id,
-              key_id: sharedKeyId,
+              key_id: stepKey(viBest),
               thinking: provider === 'google' ? 'minimal' : 'default',
               flex: false,
             },
