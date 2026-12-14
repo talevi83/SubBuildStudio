@@ -406,20 +406,54 @@ _COMPACT_MODEL_TAG_RE = re.compile(
 )
 
 
-def default_batch_size_for_model(provider: str, model_name: str, configured_batch_size: int = CAPABLE_DEFAULT_BATCH_SIZE) -> int:
+def default_batch_size_for_model(
+    provider: str,
+    model_name: str,
+    configured_batch_size: int = CAPABLE_DEFAULT_BATCH_SIZE,
+    base_url: Optional[str] = None,
+    key_id: Optional[str] = None,
+) -> int:
     """Choose default translation batch size per provider/model capability tier.
 
-    Capable structured-JSON models (Gemini Flash/Pro/4 and full-size OpenAI GPT-5/6/4.1/4o/o3)
-    use 30-35 line batches (`configured_batch_size`, default 35), Anthropic models use
-    `ANTHROPIC_BATCH_SIZE` (50), and compact `mini`/`nano`/`luna`/`lite` or local Ollama models
-    use smaller 18-line batches so they never merge cues or lose 1:1 segment ID alignment.
+    Capable structured-JSON models (Gemini Flash/Pro/4, full-size OpenAI GPT-5/6/4.1/4o/o3,
+    and Ollama Cloud models) use 30-35 line batches (`configured_batch_size`, default 35),
+    Anthropic models use `ANTHROPIC_BATCH_SIZE` (50), and compact `mini`/`nano`/`luna`/`lite`
+    or local Ollama models use smaller 18-line batches so they never merge cues or lose
+    1:1 segment ID alignment.
     """
     prov = (provider or "google").strip().lower()
     low = (model_name or "").strip().lower()
     if prov == "anthropic":
         return ANTHROPIC_BATCH_SIZE
     is_compact_tier = bool(_COMPACT_MODEL_TAG_RE.search(low))
-    if is_compact_tier or prov == "ollama":
+    if is_compact_tier:
+        return min(configured_batch_size, COMPACT_DEFAULT_BATCH_SIZE)
+    if prov == "ollama":
+        effective_base_url = base_url
+        if not effective_base_url and key_id:
+            try:
+                from app.core.provider_keys import resolve_secret_key
+
+                key = resolve_secret_key("ollama", key_id=key_id, allow_local_ollama_fallback=False)
+                if key is not None:
+                    effective_base_url = key.base_url
+            except Exception:
+                pass
+        if not effective_base_url:
+            try:
+                from app.core.model_discovery import lookup_ollama_base_url_for_model
+
+                effective_base_url = lookup_ollama_base_url_for_model(model_name)
+            except Exception:
+                pass
+        try:
+            from app.core.provider_catalog import _is_ollama_cloud_model
+
+            is_cloud = _is_ollama_cloud_model(model_name, base_url=effective_base_url)
+        except Exception:
+            is_cloud = False
+        if is_cloud:
+            return min(configured_batch_size, CAPABLE_DEFAULT_BATCH_SIZE)
         return min(configured_batch_size, COMPACT_DEFAULT_BATCH_SIZE)
     if prov in ("openai", "openrouter"):
         return min(configured_batch_size, CAPABLE_DEFAULT_BATCH_SIZE)
@@ -514,7 +548,7 @@ class GeminiTranslator(BaseTranslator):
             self.batch_size = batch_size
         else:
             self.batch_size = default_batch_size_for_model(
-                self.provider, self.model_name, settings.gemini_batch_size
+                self.provider, self.model_name, settings.gemini_batch_size, key_id=self.key_id
             )
         self.prev_context_size = prev_context_size
         self.lookahead_size = lookahead_size

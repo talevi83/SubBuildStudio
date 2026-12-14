@@ -623,6 +623,7 @@ export interface AppSettings {
   skip_end_credits?: boolean;
   cost_saver_mode?: boolean;
   cost_saver_model?: string | null;
+  translation_batch_size?: number | null;
 }
 
 export interface CatalogModel {

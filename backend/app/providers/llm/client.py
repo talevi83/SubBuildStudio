@@ -357,6 +357,14 @@ def _openai_reasoning_effort(model_id: str, thinking: str) -> str:
     }.get(lvl, "low")
 
 
+def _openrouter_reasoning_config(thinking: str) -> Dict[str, Any]:
+    """OpenRouter unified `reasoning` object; disable hidden thinking by default on hybrid models."""
+    lvl = (thinking or "default").strip().lower()
+    if lvl in ("low", "medium", "high"):
+        return {"effort": lvl}
+    return {"effort": "none"}
+
+
 async def _call_openai(
     spec: ProviderSpec,
     *,
@@ -398,8 +406,10 @@ async def _call_openai(
 
     low_model = spec.model.lower()
     is_reasoning = spec.provider == "openai" and low_model.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6"))
-    # OpenAI counts reasoning tokens inside max_completion_tokens; reserve ample headroom
-    effective_cap = max(max_output_tokens, 24576) if is_reasoning else max_output_tokens
+    or_reasoning = _openrouter_reasoning_config(spec.thinking) if spec.provider == "openrouter" else None
+    or_thinks = bool(or_reasoning and or_reasoning.get("effort") != "none")
+    # Reasoning models count thinking tokens inside max_completion_tokens; reserve ample headroom
+    effective_cap = max(max_output_tokens, 24576) if (is_reasoning or or_thinks) else max_output_tokens
 
     sys_text = system_instruction + _schema_instruction(schema_cls)
     response_format: Dict[str, Any] = {"type": "json_object"}
@@ -427,16 +437,36 @@ async def _call_openai(
     }
     if is_reasoning:
         payload["reasoning_effort"] = _openai_reasoning_effort(low_model, spec.thinking)
+    elif or_reasoning is not None:
+        payload["reasoning"] = or_reasoning
+        payload["temperature"] = temperature
     else:
         payload["temperature"] = temperature
 
-    try:
-        data = await _post_json_with_retry(url, headers, payload, timeout=timeout, provider_label=provider_label)
-    except RuntimeError as exc:
-        if response_format.get("type") == "json_schema" and "HTTP 400" in str(exc):
-            fallback_payload = {**payload, "response_format": {"type": "json_object"}}
-            data = await _post_json_with_retry(url, headers, fallback_payload, timeout=timeout, provider_label=provider_label)
-        else:
+    cur_payload = dict(payload)
+    while True:
+        try:
+            data = await _post_json_with_retry(url, headers, cur_payload, timeout=timeout, provider_label=provider_label)
+            break
+        except RuntimeError as exc:
+            if "HTTP 400" not in str(exc):
+                raise
+            rf = cur_payload.get("response_format")
+            if isinstance(rf, dict) and rf.get("type") == "json_schema":
+                cur_payload = {**cur_payload, "response_format": {"type": "json_object"}}
+                continue
+            rcfg = cur_payload.get("reasoning")
+            if spec.provider == "openrouter" and isinstance(rcfg, dict) and rcfg.get("effort") == "none":
+                effective_cap = max(int(cur_payload.get("max_completion_tokens") or effective_cap), 24576)
+                cur_payload = {
+                    **cur_payload,
+                    "reasoning": {"effort": "low"},
+                    "max_completion_tokens": effective_cap,
+                }
+                continue
+            if spec.provider == "openrouter" and "reasoning" in cur_payload:
+                cur_payload = {k: v for k, v in cur_payload.items() if k != "reasoning"}
+                continue
             raise
     choices = data.get("choices") or []
     choice0 = choices[0] if choices else {}

@@ -612,7 +612,13 @@ def estimate_job_cost(
         t_prov = getattr(t, "provider", "google")
         from app.providers.translation.gemini_provider import default_batch_size_for_model
 
-        eff_batch = default_batch_size_for_model(t_prov, t.model, translation_batch_size)
+        user_batch = getattr(app_settings, "translation_batch_size", None)
+        if isinstance(user_batch, int) and user_batch > 0:
+            eff_batch = user_batch
+        else:
+            eff_batch = default_batch_size_for_model(
+                t_prov, t.model, translation_batch_size, key_id=getattr(t, "key_id", None)
+            )
         batches = ceil(segments / eff_batch)
         per_batch_in = (system_prompt_tokens + (350 if glossary_pass else 0)
                         + eff_batch * _TRANSLATION_TOKENS_PER_SEGMENT_IN + 8 * 40)

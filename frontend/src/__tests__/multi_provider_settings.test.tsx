@@ -935,4 +935,123 @@ describe('Multi-Provider AI Settings & Key Vault UI', () => {
     await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
     expect(saveSpy.mock.calls[0][0].cost_saver_model).toBe('qwen3.8:27b');
   });
+
+  it('shows auto translation batch size (35 for Ollama Cloud/Gemini, 18 for local Ollama) and persists manual selection', async () => {
+    vi.spyOn(api, 'getOllamaStatus').mockResolvedValue({
+      installed: false, running: false, models: [], selected_model: null, recommended_model: 'qwen2.5:7b',
+      download_url: 'https://ollama.com/download', installing: false, step: null, error: null,
+    });
+    vi.spyOn(api, 'estimateCost').mockResolvedValue({
+      duration_seconds: 2700,
+      segments: 630,
+      stages: {},
+      total_cost_usd: 0.06,
+    });
+    vi.spyOn(api, 'checkModels').mockResolvedValue({ results: {}, steps: {} });
+
+    const mixedCatalog: CatalogModel[] = [
+      ...sampleCatalog,
+      {
+        id: 'gemma4:31b',
+        provider: 'ollama',
+        label: 'gemma4:31b',
+        family: 'ollama',
+        preview: false,
+        available: true,
+        key_ids: ['key_ollama_cloud'],
+        is_local: false,
+        thinking: ['default'],
+        default_level: 'default',
+        input_per_m: 0.14,
+        output_per_m: 0.4,
+        supports_media_resolution: false,
+        tasks: ['translation', 'glossary', 'vision'],
+      },
+      {
+        id: 'qwen2.5:7b',
+        provider: 'ollama',
+        label: 'qwen2.5:7b',
+        family: 'ollama',
+        preview: false,
+        available: true,
+        key_ids: ['key_ollama_local'],
+        is_local: true,
+        thinking: ['default'],
+        default_level: 'default',
+        input_per_m: 0,
+        output_per_m: 0,
+        supports_media_resolution: false,
+        tasks: ['translation', 'glossary'],
+      },
+    ];
+    const mixedKeys: ProviderKeyRecord[] = [
+      ...sampleKeys,
+      {
+        id: 'key_ollama_local',
+        provider: 'ollama',
+        label: 'Local Ollama',
+        masked_key: null,
+        has_key: false,
+        base_url: 'http://localhost:11434',
+        is_default: true,
+        source: 'vault',
+      },
+      {
+        id: 'key_ollama_cloud',
+        provider: 'ollama',
+        label: 'Ollama Cloud',
+        masked_key: 'ol-12••••abcd',
+        has_key: true,
+        base_url: 'https://ollama.com',
+        is_default: false,
+        source: 'vault',
+      },
+    ];
+    const mixedProviders: Partial<Record<AIProvider, ProviderSummary>> = {
+      ...sampleProviders,
+      ollama: {
+        provider: 'ollama',
+        configured: true,
+        key_count: 2,
+        default_key_id: 'key_ollama_local',
+        discovered: true,
+      },
+    };
+    useSettingsStore.setState({
+      catalog: mixedCatalog,
+      keys: mixedKeys,
+      providers: mixedProviders,
+      loaded: true,
+    });
+
+    const saveSpy = vi.spyOn(api, 'saveSettings').mockImplementation(async (s) => ({
+      settings: s,
+      catalog: mixedCatalog,
+      providers: mixedProviders,
+      keys: mixedKeys,
+      pricing_checked: '2026-10',
+      pricing_source: 'https://ai.google.dev/gemini-api/docs/pricing',
+    }));
+
+    const view = render(<SettingsScreen />);
+    const batchSelect = view.getByTestId('translation-batch-size-select') as HTMLSelectElement;
+    // Default Google Gemini model shows 35 in Auto label
+    expect(batchSelect.options[0].textContent).toContain('35');
+
+    // Switch Translation to Ollama -> selects gemma4:31b (Cloud) -> Auto stays 35
+    fireEvent.change(view.getByTestId('model-card-translation-provider'), { target: { value: 'ollama' } });
+    fireEvent.change(view.getByTestId('model-card-translation-model'), { target: { value: 'gemma4:31b' } });
+    expect(batchSelect.options[0].textContent).toContain('35');
+
+    // Switch to Local Ollama model qwen2.5:7b -> Auto switches to 18
+    fireEvent.change(view.getByTestId('model-card-translation-model'), { target: { value: 'qwen2.5:7b' } });
+    expect(batchSelect.options[0].textContent).toContain('18');
+
+    // Explicit selection of 50 persists translation_batch_size: 50
+    fireEvent.change(batchSelect, { target: { value: '50' } });
+    const saveBtn = view.container.querySelector('button svg.lucide-save')?.closest('button') as HTMLButtonElement;
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+    expect(saveSpy.mock.calls[0][0].translation_batch_size).toBe(50);
+  });
 });

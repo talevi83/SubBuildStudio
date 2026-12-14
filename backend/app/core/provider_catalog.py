@@ -1060,6 +1060,8 @@ def build_model_entry(
     elif provider == "openrouter":
         label = display_label or clean_id
         family = "openrouter"
+        thinking = ["default", "off", "low", "medium", "high"]
+        default_level = "off"
         has_vision = bool(capabilities and "vision" in {c.lower() for c in capabilities})
         suitable_tasks = ["translation", "glossary"] + (["vision"] if has_vision else [])
         low_id = clean_id.lower()

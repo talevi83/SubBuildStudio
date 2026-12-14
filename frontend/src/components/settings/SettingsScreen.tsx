@@ -182,6 +182,19 @@ function isLocalModelEntry(m: CatalogModel): boolean {
   );
 }
 
+const TRANSLATION_BATCH_PRESETS = [10, 15, 18, 25, 30, 35, 45, 50, 60, 80] as const;
+
+function defaultTranslationBatchSize(
+  provider: AIProvider,
+  model: string,
+  isOllamaCloud: boolean,
+): number {
+  if (provider === 'anthropic') return 50;
+  if (/(?:^|[-_.:/])(mini|nano|luna|lite)(?:$|[-_.:/0-9])/i.test(model || '')) return 18;
+  if (provider === 'ollama') return isOllamaCloud ? 35 : 18;
+  return 35;
+}
+
 function effectiveEpisodeStepCost(m: CatalogModel, step: Step): number {
   if (isLocalModelEntry(m)) return 0;
   const prov = m.provider || 'google';
@@ -1154,6 +1167,25 @@ export const SettingsScreen: React.FC = () => {
   const visionInfo = catalog.find(
     (m) => (m.provider || 'google') === (draft?.vision.provider || 'google') && m.id === draft?.vision.model
   );
+  const translationInfo = catalog.find(
+    (m) => (m.provider || 'google') === (draft?.translation.provider || 'google') && m.id === draft?.translation.model
+  );
+  const translationKeyObj = draft?.translation.key_id
+    ? keys.find((k) => k.id === draft.translation.key_id)
+    : undefined;
+  const translationIsOllamaCloud =
+    (draft?.translation.provider || 'google') === 'ollama' &&
+    (translationInfo
+      ? !isLocalModelEntry(translationInfo)
+      : !!((translationKeyObj && isOllamaCloudKey(translationKeyObj)) ||
+          /:cloud$|-cloud$/i.test(draft?.translation.model || '')));
+  const autoTranslationBatch = draft
+    ? defaultTranslationBatchSize(
+        draft.translation.provider || 'google',
+        draft.translation.model || '',
+        translationIsOllamaCloud,
+      )
+    : 35;
 
   const onSave = async () => {
     if (!draft) return;
@@ -1323,7 +1355,42 @@ export const SettingsScreen: React.FC = () => {
                 onChange={(v) => update('translation', v)}
                 onApplyProviderAll={applyProviderToAll}
                 check={checks.translation}
-              />
+              >
+                <div className="space-y-1.5 pt-2 border-t border-line/40" data-testid="translation-batch-size">
+                  <label className="block text-[11px] text-zinc-400 font-medium">
+                    {t('settings.translationBatchSizeLabel')}
+                  </label>
+                  <select
+                    data-testid="translation-batch-size-select"
+                    className={selectClass}
+                    value={draft.translation_batch_size ?? ''}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        translation_batch_size: e.target.value ? Number(e.target.value) : null,
+                      })
+                    }
+                  >
+                    <option value="">
+                      {t('settings.translationBatchSizeAuto', { count: autoTranslationBatch })}
+                    </option>
+                    {TRANSLATION_BATCH_PRESETS.map((n) => (
+                      <option key={n} value={n}>
+                        {t('settings.translationBatchSizeOption', { count: n })}
+                      </option>
+                    ))}
+                    {draft.translation_batch_size != null &&
+                      !TRANSLATION_BATCH_PRESETS.includes(
+                        draft.translation_batch_size as (typeof TRANSLATION_BATCH_PRESETS)[number],
+                      ) && (
+                        <option value={draft.translation_batch_size}>
+                          {t('settings.translationBatchSizeOption', { count: draft.translation_batch_size })}
+                        </option>
+                      )}
+                  </select>
+                  <p className="text-[11px] text-zinc-500">{t('settings.translationBatchSizeHint')}</p>
+                </div>
+              </ModelCard>
               <ModelCard
                 step="glossary"
                 title={t('settings.stepGlossary')}

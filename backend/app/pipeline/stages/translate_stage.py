@@ -279,6 +279,7 @@ class TranslateStage(PipelineStage):
         return GeminiTranslator(
             api_key=ctx.gemini_api_key_override,
             model_name=target_model,
+            batch_size=app_settings.translation_batch_size,
             thinking=ctx.gemini_thinking or (app_settings.translation.thinking if same_model else fallback_thinking),
             glossary_model=app_settings.glossary.model,
             glossary_thinking=app_settings.glossary.thinking,

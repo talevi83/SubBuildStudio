@@ -337,3 +337,109 @@ async def test_openrouter_discovery_pricing_and_execution(monkeypatch):
     assert seen[0][3] == "OpenRouter"
     assert usage.stages["translation"].cost_usd == pytest.approx(0.00042)
 
+
+def test_translation_batch_size_setting_and_ollama_cloud_defaults(monkeypatch):
+    from pydantic import ValidationError
+    from app.core.model_catalog import estimate_job_cost
+    from app.core.user_settings import AppSettings, load_settings
+    from app.providers.translation.gemini_provider import default_batch_size_for_model
+
+    # Ollama Cloud models default to 35-line batches; local Ollama stays at 18
+    assert default_batch_size_for_model("ollama", "gemma4:31b", 35, base_url="https://ollama.com") == 35
+    assert default_batch_size_for_model("ollama", "gemma4:31b:cloud", 35) == 35
+    assert default_batch_size_for_model("ollama", "qwen2.5:14b", 35) == 18
+    assert default_batch_size_for_model("ollama", "gemma4:12b", 35, base_url="http://127.0.0.1:11434") == 18
+
+    # AppSettings normalization and bounds for translation_batch_size
+    base = load_settings().model_dump()
+    assert AppSettings.model_validate({**base, "translation_batch_size": ""}).translation_batch_size is None
+    assert AppSettings.model_validate({**base, "translation_batch_size": 0}).translation_batch_size is None
+    assert AppSettings.model_validate({**base, "translation_batch_size": "45"}).translation_batch_size == 45
+    with pytest.raises(ValidationError):
+        AppSettings.model_validate({**base, "translation_batch_size": 2})
+    with pytest.raises(ValidationError):
+        AppSettings.model_validate({**base, "translation_batch_size": 200})
+
+    # estimate_job_cost honors explicit translation_batch_size and Ollama Cloud 35 default
+    monkeypatch.setattr(
+        "app.core.model_discovery.lookup_ollama_base_url_for_model",
+        lambda m: "https://ollama.com" if m == "gemma4:31b" else None,
+    )
+    cloud_auto = AppSettings.model_validate({
+        **base,
+        "translation": {"provider": "ollama", "model": "gemma4:31b", "key_id": None, "thinking": "default", "flex": False},
+        "translation_batch_size": None,
+    })
+    cloud_60 = AppSettings.model_validate({
+        **base,
+        "translation": {"provider": "ollama", "model": "gemma4:31b", "key_id": None, "thinking": "default", "flex": False},
+        "translation_batch_size": 60,
+    })
+    est_auto = estimate_job_cost(2700, True, False, cloud_auto)
+    est_60 = estimate_job_cost(2700, True, False, cloud_60)
+    assert est_auto["stages"]["translation"]["requests"] == 18  # ceil(630 / 35)
+    assert est_60["stages"]["translation"]["requests"] == 11    # ceil(630 / 60)
+    assert est_60["stages"]["translation"]["input_tokens"] < est_auto["stages"]["translation"]["input_tokens"]
+
+
+@pytest.mark.asyncio
+async def test_openrouter_reasoning_off_by_default_and_fallbacks():
+    from app.core.provider_catalog import build_model_entry
+    from app.providers.llm import ProviderSpec
+    import app.providers.llm.client as llm_client
+
+    entry = build_model_entry("openrouter", "qwen/qwen4-35b-a3b", available=True, key_ids=["key_or"])
+    assert entry["thinking"] == ["default", "off", "low", "medium", "high"]
+    assert entry["default_level"] == "off"
+
+    seen_payloads = []
+
+    async def _post_ok(url, headers, payload, *, timeout, provider_label):
+        seen_payloads.append(payload)
+        return {
+            "choices": [{"message": {"content": '{"ok": true}'}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 5},
+        }
+
+    # Default / off disables hidden reasoning on OpenRouter hybrid models
+    with patch.object(llm_client, "_post_json_with_retry", side_effect=_post_ok):
+        await llm_client.call_text_json(
+            ProviderSpec(provider="openrouter", model="qwen/qwen4-35b-a3b", api_key="sk-or-v1-test", thinking="default"),
+            system_instruction="Return JSON.",
+            prompt="Hi",
+        )
+        await llm_client.call_text_json(
+            ProviderSpec(provider="openrouter", model="qwen/qwen4-35b-a3b", api_key="sk-or-v1-test", thinking="low"),
+            system_instruction="Return JSON.",
+            prompt="Hi",
+        )
+
+    assert seen_payloads[0]["reasoning"] == {"effort": "none"}
+    assert seen_payloads[0]["max_completion_tokens"] == 8192
+    assert seen_payloads[1]["reasoning"] == {"effort": "low"}
+    assert seen_payloads[1]["max_completion_tokens"] >= 24576
+
+    # Mandatory-reasoning model returns HTTP 400 on effort=none -> falls back to effort=low (24576), then strips reasoning if still 400
+    fallback_payloads = []
+
+    async def _post_with_400_fallbacks(url, headers, payload, *, timeout, provider_label):
+        fallback_payloads.append(dict(payload))
+        if len(fallback_payloads) < 3:
+            raise RuntimeError("OpenRouter HTTP 400: reasoning effort none not supported")
+        return {
+            "choices": [{"message": {"content": '{"ok": true}'}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 5},
+        }
+
+    with patch.object(llm_client, "_post_json_with_retry", side_effect=_post_with_400_fallbacks):
+        await llm_client.call_text_json(
+            ProviderSpec(provider="openrouter", model="qwen/qwen4-35b-a3b", api_key="sk-or-v1-test", thinking="default"),
+            system_instruction="Return JSON.",
+            prompt="Hi",
+        )
+
+    assert fallback_payloads[0]["reasoning"] == {"effort": "none"}
+    assert fallback_payloads[1]["reasoning"] == {"effort": "low"}
+    assert fallback_payloads[1]["max_completion_tokens"] >= 24576
+    assert "reasoning" not in fallback_payloads[2]
+
