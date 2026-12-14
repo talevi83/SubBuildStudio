@@ -490,6 +490,53 @@ def drop_end_credit_onscreen(
     return kept, dropped
 
 
+_STRAY_ONE_WORD_ONSCREEN_FILLERS = frozenset({
+    # Hebrew
+    "בסדר", "טוב", "כן", "לא", "אוקיי", "אוקי", "מה", "רגע", "שנייה", "נו",
+    "היי", "שלום", "תודה", "סליחה", "אוי", "אה", "הא", "וואו", "קדימה", "די",
+    "ממש", "נכון", "בטח", "ברור", "כמובן", "אולי",
+    # English
+    "ok", "okay", "yes", "yeah", "yep", "no", "nope", "fine", "right", "alright",
+    "well", "hey", "hi", "hello", "oh", "ah", "uh", "um", "what", "wait",
+    "sorry", "thanks", "sure", "wow", "please", "stop", "run", "go",
+    # Arabic (diacritic-stripped)
+    "حسن", "حسنا", "نعم", "اجل", "لا", "ماذا", "اوه", "اه", "شكرا", "عفوا",
+    "اسف", "تمام", "هيا", "انتظر", "توقف", "طيب", "حقا",
+})
+_AR_DIACRITIC_STRIP_RE = re.compile(r"[\u064B-\u065F\u0670\u0640]")
+
+
+def is_stray_one_word_onscreen(text: str) -> bool:
+    """True when an ON_SCREEN cue is just a single conversational filler word (e.g. `[בסדר.]`, `حسنٌ`)."""
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    cleaned = _AR_DIACRITIC_STRIP_RE.sub("", raw)
+    cleaned = re.sub(r"[أإآ]", "ا", cleaned)
+    cleaned = cleaned.strip("[](){}\"'«»“”׳״.,!?:;-–— \t\r\n")
+    if not cleaned or " " in cleaned or any(ch.isdigit() for ch in cleaned):
+        return False
+    return cleaned.casefold() in _STRAY_ONE_WORD_ONSCREEN_FILLERS
+
+
+def drop_stray_one_word_onscreen(
+    segments: List[Dict[str, Any]],
+    field: str = "translated_text",
+) -> Tuple[List[Dict[str, Any]], int]:
+    """Remove ON_SCREEN cues that are stray 1-word dialogue fillers while keeping real signs/titles."""
+    kept: List[Dict[str, Any]] = []
+    dropped = 0
+    for seg in segments:
+        if (seg.get("segment_type") or "DIALOGUE") == "ON_SCREEN" and is_stray_one_word_onscreen(seg.get(field) or ""):
+            logger.info(
+                f"Stray 1-word ON_SCREEN filler at {float(seg.get('start_time') or 0.0):.1f}s dropped: {seg.get(field)!r}"
+            )
+            dropped += 1
+            continue
+        kept.append(seg)
+    return kept, dropped
+
+
 def is_explicit_credit_text(text: str) -> bool:
     """
     Return True if `text` is an unmistakable cast/crew credit, subtitle vendor tag,

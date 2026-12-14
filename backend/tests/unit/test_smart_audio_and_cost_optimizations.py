@@ -255,10 +255,16 @@ async def test_static_system_prompt_prefix_across_batches_even_in_cost_saver_mod
                 seen_sys.append(config.system_instruction)
                 payload = json.loads(contents)
                 seen_payloads.append(payload)
+                per_id = {
+                    1: "וואט טיילר מתקרב אלינו.",
+                    2: "החזיקו את הקו היטב.",
+                    3: "המלך ריצ׳רד נושא דברים.",
+                    4: "הביאו את ספר יום הדין.",
+                }
                 return types.SimpleNamespace(
                     text=json.dumps({
                         "translations": [
-                            {"id": it["id"], "text": f"תרגום מלא של שורה מספר {it['id']}", "addressee_form": "m"}
+                            {"id": it["id"], "text": per_id[it["id"]], "addressee_form": "m"}
                             for it in payload["target_batch"]
                         ]
                     })

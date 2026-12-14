@@ -112,6 +112,22 @@ def _extract_character_aliases(characters: Sequence[Dict[str, Any]]) -> List[Tup
                     if len(tok) >= 3 and tok not in _STOP_ALIASES:
                         bare_tokens.add(tok)
 
+        # Extract explicit short aliases/nicknames mentioned in character notes (e.g. "מכונה גם Bee", "also called Tess")
+        notes = str(ch.get("notes") or "")
+        if notes:
+            for m_alias in re.finditer(
+                r"(?:also\s+called|known\s+as|nicknamed|aka|מכונה\s+גם|מכונה|כינויו|כינויה)\s+"
+                r"([A-Za-z][A-Za-z0-9'\-]{2,20})(?:\s+(?:and|or|ו-?)\s+([A-Za-z][A-Za-z0-9'\-]{2,20}))?",
+                notes,
+                re.IGNORECASE,
+            ):
+                for grp_val in (m_alias.group(1), m_alias.group(2)):
+                    if not grp_val:
+                        continue
+                    al_low = grp_val.strip(" .,\"'").lower()
+                    if len(al_low) >= 3 and al_low not in _STOP_ALIASES:
+                        bare_tokens.add(al_low)
+
         if surname and surname not in _STOP_ALIASES:
             if gender == "male":
                 titled_tokens.update({f"mr. {surname}", f"mr {surname}"})

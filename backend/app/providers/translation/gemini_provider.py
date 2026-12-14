@@ -16,6 +16,7 @@ from app.providers.translation.base import (
     BatchProgressCallback,
 )
 from app.providers.translation.postprocess import (
+    detect_cue_leakage_indices,
     enforce_cross_chunk_consistency,
     has_dual_speaker_lines,
     has_preserved_dual_speakers,
@@ -701,14 +702,17 @@ class GeminiTranslator(BaseTranslator):
             system_prompt = (
                 f"You prepare audiovisual subtitle translators. Read the {source_lang} transcript of a movie/episode and "
                 f"produce an authoritative locked glossary for translating it into {target_lang}:\n"
-                f"1. `characters`: all proper character names (including non-human, robot, and alien characters) AND recurring titles/epithets/occupations used as forms of address "
+                f"1. `characters`: all proper character names (including non-human, robot, and alien characters, and ALL named supporting/female characters from the transcript) AND recurring titles/epithets/occupations used as forms of address "
                 f"(e.g. 'Ploughman', 'Sheriff', 'My Lord'), their single locked {target_lang} spelling/rendering, speaker "
                 f"`gender` ('male', 'female', 'mixed group', or 'unknown' carefully inferred from dialogue context, pronouns, "
                 f"names, and honorific titles such as my lord, sir, father, husband, king, priest, son, brother vs lady, madam, "
-                f"mother, wife, queen), and `notes` on role, register, and any suspected ASR mishearings in the transcript.\n"
+                f"mother, wife, queen), and `notes` on role, register, common nicknames/short aliases (e.g. 'also called Bee'), and any suspected ASR mishearings in the transcript. "
+                f"Do NOT include generic anonymous SDH role/group tags ('All', 'Both', 'Agent', 'Robot', 'Pilot', 'Soldier 1', 'Man', 'Voice') in `characters`. "
+                f"Never classify a singular person's name or nickname ending in '-s' (e.g. 'Lucky Charms') as 'mixed group'.\n"
                 f"2. `terms`: recurring places, estates, factions, teams, species, brands/products, recurring nicknames, ranks, call signs, acronyms, and historical/period/domain/technical "
-                f"terms (e.g. 'Domesday', 'Corpus Christi') — decide once between transliteration vs. semantic translation and lock one canonical {target_lang} rendering "
-                f"(a recurring nickname keeps one rendering even when it differs from the character's name; an acronym such as 'CIA' is either kept in Latin letters or spelled once, never both).\n"
+                f"terms (e.g. 'Domesday', 'Corpus Christi') — decide once between transliteration vs. semantic translation and lock one canonical {target_lang} rendering. "
+                f"For countable factions/species, lock singular and plural separately when both occur (e.g. 'Autobot' -> 'רובוטריק' and 'Autobots' -> 'רובוטריקים'). "
+                f"(A recurring nickname keeps one rendering even when it differs from the character's name; an acronym such as 'CIA' is either kept in Latin letters or spelled once, never both.)\n"
                 f"3. `summary` & `register_notes`: genre, historical setting/era, tone, and idiomatic register guidance.\n"
                 f"Include every proper name, title, and term provided in the user's notes. Only include what the transcript "
                 f"or user notes support; mark gender 'unknown' when unsure."
@@ -958,11 +962,23 @@ class GeminiTranslator(BaseTranslator):
                     item.id: str(getattr(item, "addressee_form", "") or "").strip().lower()
                     for item in parsed.translations
                 }
+                leaked_ids = detect_cue_leakage_indices(pending, translation_map) if attempt < self.max_retries else set()
 
                 still_missing = []
                 retry_dual_reminder = None
+                if leaked_ids:
+                    logger.warning(f"Adjacent cue-boundary leakage detected on segment(s) {sorted(leaked_ids)}; retrying")
+                    retry_dual_reminder = (
+                        "CUE BOUNDARY CHECK: Each segment id MUST translate ONLY its own `original_text` — "
+                        "never pull, merge, or duplicate sentences from adjacent cues."
+                    )
                 for seg in pending:
                     raw = strip_directional_marks((translation_map.get(seg.index) or "").strip())
+                    if seg.index in leaked_ids:
+                        if raw:
+                            dual_speaker_fallbacks.setdefault(seg.index, raw)
+                        still_missing.append(seg)
+                        continue
                     if raw and _looks_truncated(seg.original_text, raw):
                         logger.warning(f"Translation of #{seg.index} looks cut off ({raw!r} for "
                                        f"{seg.original_text!r}); asking again")

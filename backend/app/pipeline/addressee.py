@@ -322,6 +322,40 @@ _NOT_VOCATIVE_NAME = frozenset({
 })
 
 
+_SINGULAR_TERM_NOTE_RE = re.compile(
+    r"\b(?:nickname|alias|character|person|city|state|country|place|brand|product|song|film|movie|book|law|statute|callsign|call\s*sign)\b"
+    r"|כינוי|דמות|עיר|מדינה|מקום|מותג|שיר|סרט|ספר|חוק|סעיף|אות\s*קריאה",
+    re.IGNORECASE,
+)
+_HEB_CHAR_CHECK_RE = re.compile(r"[\u0590-\u05FF]")
+
+
+def _is_plural_group_term(tm: Dict[str, Any], singular_char_names: set[str]) -> bool:
+    """True only when a glossary term names an actual plural group/faction (not a nickname like Lucky Charms)."""
+    src = str(tm.get("source") or "").strip()
+    if len(src) < 4 or not src[0].isupper():
+        return False
+    low = src.lower()
+    if low in singular_char_names:
+        return False
+    if not low.endswith("s") or low.endswith(("ss", "us", "is", "as")):
+        return False
+    notes = str(tm.get("notes") or "")
+    if _SINGULAR_TERM_NOTE_RE.search(notes):
+        return False
+    trans = str(tm.get("translation") or "").strip()
+    if trans and _HEB_CHAR_CHECK_RE.search(trans):
+        # Take the first slash option if the glossary lists alternatives
+        first_opt = trans.split("/")[0].strip()
+        last_word = first_opt.split()[-1].strip(".,!?\"'׳״-") if first_opt else ""
+        if not (len(last_word) >= 5 and (last_word.endswith("ות") or (last_word.endswith("ים") and not last_word.endswith("יים")))):
+            return False
+    elif " " in src:
+        # Multi-word English terms without a plural Hebrew translation are rarely plural group vocatives
+        return False
+    return True
+
+
 def _has_plural_named_vocatives(
     text: str,
     sentences: Sequence[str],
@@ -332,18 +366,21 @@ def _has_plural_named_vocatives(
     """Return True when the line addresses a plural faction/group or multiple named targets."""
     # 1. Plural faction/group terms from the glossary (e.g. "Autobots", "Decepticons")
     plural_group_names: set[str] = set()
+    singular_char_names: set[str] = set()
     for ch in char_by_idx.values():
         g = str(ch.get("gender") or "").strip().lower()
+        name = str(ch.get("name") or "").strip()
+        if not name:
+            continue
         if g in ("mixed group", "plural"):
-            name = str(ch.get("name") or "").strip()
-            if name:
-                plural_group_names.add(name.casefold())
+            plural_group_names.add(name.casefold())
+        else:
+            singular_char_names.add(name.casefold())
     for tm in (terms or ()):
         if not isinstance(tm, dict):
             continue
-        src = str(tm.get("source") or "").strip()
-        if len(src) >= 4 and src[0].isupper() and src.lower().endswith("s") and not src.lower().endswith("ss"):
-            plural_group_names.add(src.casefold())
+        if _is_plural_group_term(tm, singular_char_names):
+            plural_group_names.add(str(tm.get("source") or "").strip().casefold())
 
     for s in sentences:
         for grp in plural_group_names:
@@ -361,7 +398,7 @@ def _has_plural_named_vocatives(
             # Two distinct capitalized vocatives before a comma/exclamation + 2nd-person cue or plural group noun
             second_is_plural_group = (
                 second.casefold() in plural_group_names
-                or (len(second) >= 5 and second.endswith("s") and not second.endswith("ss"))
+                or (len(second) >= 5 and second.endswith("s") and not second.endswith(("ss", "us", "is", "as")))
             )
             tail = s[m.end():].strip()
             if second_is_plural_group or needs_listener_gender(s) or needs_listener_gender(tail):
@@ -378,6 +415,15 @@ def _direct_evidence(
     terms: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Optional[AddresseeRecord]:
     """What the line itself says about its listener (plural address, a name, an honorific)."""
+    if _DUAL_SPEAKER_LINE_RE.search(text or ""):
+        turns = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+        needing = [ln for ln in turns if needs_listener_gender(ln)]
+        if len(needing) != 1:
+            return None
+        # Only one turn in this two-speaker cue has 2nd-person forms (e.g. "- Dad!\n- Tessa! Break the glass!").
+        # Scope direct evidence exclusively to that turn so the other turn's vocative ("Dad") never bleeds over.
+        text = needing[0]
+
     sentences = _sentences(text) or [text]
 
     if (

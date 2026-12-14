@@ -4,6 +4,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { VideoSyncPlayer } from '../components/studio/VideoSyncPlayer';
 import { SubtitleTable } from '../components/studio/SubtitleTable';
 import { Sidebar } from '../components/layout/Sidebar';
+import { LivePipelineBar } from '../components/monitor/LivePipelineBar';
 import { App } from '../App';
 import { api } from '../services/api';
 import { useJobStore } from '../store/useJobStore';
@@ -318,5 +319,32 @@ describe('Studio UX enhancements', () => {
     expect(screen.getByTestId('chip-clear-search')).toBeTruthy();
     fireEvent.click(screen.getByTestId('empty-reset-filters-btn'));
     expect(screen.queryByTestId('active-filters-bar')).toBeNull();
+  });
+
+  it('renders non-shrinking pipeline stage pills separated from telemetry badges in LivePipelineBar', () => {
+    const job = makeJob({
+      status: 'TRANSLATING',
+      progress_percent: 65,
+      transcription_provider: 'whisperx',
+      vocal_isolation_mode: 'auto',
+      comms_boost_mode: 'on',
+      enable_diarization: true,
+      detect_onscreen_text: true,
+      enable_translation: true,
+      detected_language: 'en',
+      usage: { total_cost_usd: 0.1234, stages: {} },
+    });
+    useJobStore.setState({ activeJob: job, systemInfo: sysInfo, stageMessage: 'Translated batch up to #607' });
+
+    render(<LivePipelineBar />);
+    const stagesRow = screen.getByTestId('pipeline-stages-row');
+    const metaStrip = screen.getByTestId('pipeline-meta-strip');
+
+    expect(stagesRow.className).toContain('flex-wrap');
+    const transcribingPill = screen.getByTestId('pipeline-stage-TRANSCRIBING');
+    expect(transcribingPill.className).toContain('flex-shrink-0');
+    expect(stagesRow.contains(transcribingPill)).toBe(true);
+    expect(stagesRow.querySelector('[data-testid="gemini-cost"]')).toBeNull();
+    expect(metaStrip.contains(screen.getByTestId('gemini-cost'))).toBe(true);
   });
 });

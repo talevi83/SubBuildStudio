@@ -61,6 +61,34 @@ _HEBREW_CONFUSABLE_PAIRS = frozenset({
     frozenset(("'", "׳")),
     frozenset(('"', "״")),
 })
+
+# Generic roles, quantifiers, and common words that must never drive fuzzy glossary rewrites.
+_NON_NORMALIZABLE_EN_ENTITIES = frozenset({
+    "all", "both", "everyone", "everybody", "someone", "anyone", "nobody",
+    "man", "men", "woman", "women", "boy", "girl", "guy", "guys", "kid", "kids",
+    "person", "people", "crowd", "voice", "voices", "speaker",
+    "agent", "agents", "robot", "robots", "pilot", "pilots", "soldier", "soldiers",
+    "guard", "guards", "officer", "officers", "driver", "drivers", "gunner",
+    "host", "mercenary", "grandson", "grandfather", "grandmother",
+    "doctor", "nurse", "reporter", "tech", "operator", "caller", "customer",
+    "male voice", "female voice", "female reporter", "female tech",
+    "man on pa", "chief of staff", "site foreman", "young man", "young woman",
+    "old man", "old woman", "news anchor", "anchor", "announcer", "narrator",
+})
+_NUMBERED_GENERIC_ROLE_RE = re.compile(
+    r"^(?:agent|soldier|officer|guard|pilot|operator|gunner|driver|man|woman|voice|cop|"
+    r"tech|reporter|speaker|mercenary|air\s+force\s+operator)\s*#?\d+$",
+    re.IGNORECASE,
+)
+_NON_NORMALIZABLE_HE_TARGETS = frozenset({
+    "כולם", "כולכם", "כולכן", "שניהם", "שניכם", "שתיכן", "לעולם",
+    "סוכן", "הסוכן", "רובוט", "הרובוט", "טייס", "הטייס", "חייל", "החייל",
+    "שומר", "השומר", "קצין", "הקצין", "נהג", "הנהג", "איש", "האיש",
+    "אישה", "האישה", "ילד", "הילד", "ילדה", "הילדה", "מנחה", "המנחה",
+    "מקלען", "המקלען", "טכנאית", "הטכנאית", "כתבת", "הכתבת", "הנכד", "הסבא",
+    "שכיר חרב", "שכיר החרב", "הקול הנשי", "הכרוז", "ראש הסגל", "מנהל האתר",
+})
+_HEBREW_CONFUSABLE_INITIALS = _HEBREW_CONFUSABLE_PAIRS | frozenset({frozenset(("ו", "ב"))})
 _HEBREW_MATER_CHARS = frozenset(("י", "ו", "א", "ע", "׳", "'"))
 
 _HEBREW_SKELETON_MAP = {
@@ -419,36 +447,99 @@ _HEBREW_DOUBLE_PREFIXES = frozenset({
 })
 
 
-def _hebrew_prefix_candidates(token: str) -> List[Tuple[str, str]]:
+def _hebrew_prefix_candidates(token: str, *, allow_four_letter_split: bool = False) -> List[Tuple[str, str]]:
     """Return candidate `(prefix, stem)` splits for a Hebrew token (0, 1, or 2 prefix letters)."""
     cands: List[Tuple[str, str]] = [("", token)]
-    if len(token) >= 5 and token[0] in _HEBREW_PREFIXES and _HEBREW_CHAR_RE.match(token[1]):
+    min_one = 4 if allow_four_letter_split else 5
+    if len(token) >= min_one and token[0] in _HEBREW_PREFIXES and _HEBREW_CHAR_RE.match(token[1]):
         cands.append((token[0], token[1:]))
     if len(token) >= 6 and token[:2] in _HEBREW_DOUBLE_PREFIXES and _HEBREW_CHAR_RE.match(token[2]):
         cands.append((token[:2], token[2:]))
     return cands
 
 
-def _split_hebrew_prefix_and_stem(token: str) -> Tuple[str, str]:
+def _split_hebrew_prefix_and_stem(token: str, *, allow_four_letter_split: bool = False) -> Tuple[str, str]:
     """Return `(prefix, stem)` if `token` starts with a 1- or 2-letter Hebrew prefix."""
+    min_one = 4 if allow_four_letter_split else 5
     if len(token) >= 6 and token[:2] in _HEBREW_DOUBLE_PREFIXES and _HEBREW_CHAR_RE.match(token[2]):
         return token[:2], token[2:]
-    if len(token) >= 5 and token[0] in _HEBREW_PREFIXES and _HEBREW_CHAR_RE.match(token[1]):
+    if len(token) >= min_one and token[0] in _HEBREW_PREFIXES and _HEBREW_CHAR_RE.match(token[1]):
         return token[0], token[1:]
     return "", token
 
 
-def _source_mentions_entity(source_cf: str, entity_cf: str) -> bool:
+def _is_hebrew_plural_form(word: str) -> bool:
+    """Return True when a Hebrew word carries a standard plural suffix (excluding singular 'פריים'-like stems)."""
+    w = (word or "").strip()
+    if len(w) < 5:
+        return False
+    if w.endswith("ות"):
+        return True
+    if w.endswith("ים") and not w.endswith("יים"):
+        return True
+    return False
+
+
+def _canonical_has_definite_he(src_entity: str, canonical: str) -> bool:
+    """True when `canonical` starts with the Hebrew definite article `ה` rather than an `H-` root."""
+    canon = (canonical or "").strip()
+    if not canon.startswith("ה") or len(canon.split()[0]) < 4:
+        return False
+    # English names starting with H (Hound -> האונד, Harold -> הרולד, Hong Kong -> הונג קונג) keep their ה
+    src_first = (src_entity or "").lstrip(" '\"-").casefold()
+    return not src_first.startswith("h")
+
+
+def _attach_hebrew_prefix(prefix: str, canonical: str, *, canonical_has_definite_he: bool) -> str:
+    """Attach a Hebrew proclitic prefix cleanly, contracting `ב/ל/כ + ה` when needed."""
+    if not prefix:
+        return canonical
+    if canonical_has_definite_he and canonical.startswith("ה"):
+        if prefix[-1] in ("ב", "ל", "כ", "ה"):
+            return f"{prefix}{canonical[1:]}"
+    return f"{prefix}{canonical}"
+
+
+def _initials_compatible(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+    if a[0] == b[0]:
+        return True
+    return frozenset((a[0], b[0])) in _HEBREW_CONFUSABLE_INITIALS
+
+
+def _is_normalizable_glossary_entry(src: str, tgt: str) -> bool:
+    """Only allow verified proper nouns, acronyms, and multi-word named entities into fuzzy normalization."""
+    s_clean = " ".join((src or "").strip().split())
+    t_clean = " ".join((tgt or "").strip().split())
+    if len(s_clean) < 3 or len(t_clean) < 3:
+        return False
+    if " / " in s_clean or " / " in t_clean:
+        return False
+    s_low = s_clean.casefold()
+    if s_low in _NON_NORMALIZABLE_EN_ENTITIES or _NUMBERED_GENERIC_ROLE_RE.match(s_clean):
+        return False
+    if t_clean in _NON_NORMALIZABLE_HE_TARGETS:
+        return False
+    return True
+
+
+def _source_mentions_entity(source_cf: str, entity_cf: str, *, canonical: str = "") -> bool:
     if not source_cf or not entity_cf:
         return False
-    pattern = rf"(?<![A-Za-z0-9_]){re.escape(entity_cf)}(?:['’]s|s)?(?![A-Za-z0-9_])"
-    if re.search(pattern, source_cf):
-        return True
-    if len(entity_cf) >= 5 and entity_cf.endswith("s"):
-        stem = entity_cf[:-1]
-        stem_pat = rf"(?<![A-Za-z0-9_]){re.escape(stem)}(?:['’]s|s)?(?![A-Za-z0-9_])"
-        return bool(re.search(stem_pat, source_cf))
-    return False
+    # Plural English terms (Autobots, Decepticons, Creators) must NEVER match singular English words
+    entity_is_plural = (
+        len(entity_cf) >= 5
+        and " " not in entity_cf
+        and entity_cf.endswith("s")
+        and not entity_cf.endswith("ss")
+        and (not canonical or _is_hebrew_plural_form(canonical.split()[-1]))
+    )
+    if entity_is_plural:
+        pattern = rf"(?<![A-Za-z0-9_]){re.escape(entity_cf)}(?:['’])?(?![A-Za-z0-9_])"
+        return bool(re.search(pattern, source_cf))
+    pattern = rf"(?<![A-Za-z0-9_]){re.escape(entity_cf)}(?:['’]s)?(?![A-Za-z0-9_])"
+    return bool(re.search(pattern, source_cf))
 
 
 def _collect_glossary_pairs(glossary: Optional[Dict[str, Any]]) -> List[Tuple[str, str]]:
@@ -461,7 +552,7 @@ def _collect_glossary_pairs(glossary: Optional[Dict[str, Any]]) -> List[Tuple[st
             continue
         src = str(ch.get("name") or "").strip()
         tgt = str(ch.get("target_name") or "").strip()
-        if len(src) >= 3 and len(tgt) >= 3 and src.casefold() not in seen:
+        if _is_normalizable_glossary_entry(src, tgt) and src.casefold() not in seen:
             pairs.append((src, tgt))
             seen.add(src.casefold())
     for tm in glossary.get("terms") or []:
@@ -469,7 +560,7 @@ def _collect_glossary_pairs(glossary: Optional[Dict[str, Any]]) -> List[Tuple[st
             continue
         src = str(tm.get("source") or "").strip()
         tgt = str(tm.get("translation") or "").strip()
-        if len(src) >= 3 and len(tgt) >= 3 and src.casefold() not in seen:
+        if _is_normalizable_glossary_entry(src, tgt) and src.casefold() not in seen:
             pairs.append((src, tgt))
             seen.add(src.casefold())
     pairs.sort(key=lambda item: len(item[0]), reverse=True)
@@ -515,25 +606,39 @@ def normalize_glossary_terms(
     out = clean
 
     for src_entity, canonical in pairs:
-        if not _source_mentions_entity(src_cf, src_entity.casefold()):
+        if not _source_mentions_entity(src_cf, src_entity.casefold(), canonical=canonical):
             continue
         if canonical in out:
             continue
 
+        canon_has_def = _canonical_has_definite_he(src_entity, canonical) if rtl_target else False
+        canon_bare = canonical[1:] if canon_has_def else canonical
+
+        # Skip when a valid prefixed/bare form of the definite canonical already appears (e.g. לזרע, לבית הלבן, באזור הארקטי)
+        if canon_has_def:
+            bare_pat = rf"(?<![\u0590-\u05FF])[{''.join(_HEBREW_PREFIXES)}]{{0,2}}{re.escape(canon_bare)}(?![\u0590-\u05FF])"
+            if re.search(bare_pat, out):
+                continue
+
         # 1. Replace leaked untranslated Latin entity in RTL output
         if rtl_target and _HEBREW_CHAR_RE.search(canonical) and re.fullmatch(r"[A-Za-z0-9 .'\-]+", src_entity):
             leak_re = re.compile(
-                rf"(?P<pref>[{_HEBREW_PREFIXES}])?-?(?<![A-Za-z0-9_]){re.escape(src_entity)}(?![A-Za-z0-9_])",
+                rf"(?P<pref>[{''.join(_HEBREW_PREFIXES)}]{{0,2}})-?(?<![A-Za-z0-9_]){re.escape(src_entity)}(?![A-Za-z0-9_])",
                 re.IGNORECASE,
             )
             if leak_re.search(out):
-                out = leak_re.sub(lambda m: f"{m.group('pref') or ''}{canonical}", out, count=1)
+                out = leak_re.sub(
+                    lambda m: _attach_hebrew_prefix(m.group("pref") or "", canonical, canonical_has_definite_he=canon_has_def),
+                    out,
+                    count=1,
+                )
                 continue
 
         if not (_HEBREW_CHAR_RE.search(canonical) and rtl_target):
             continue
 
         canon_words = canonical.split()
+        canon_bare_words = canon_bare.split()
         src_is_latin = bool(re.fullmatch(r"[A-Za-z0-9 .'\-]+", src_entity))
         src_skel = _latin_to_hebrew_skeleton(src_entity) if (src_is_latin and len(src_entity) >= 5) else ""
         matches = list(_TARGET_TOKEN_RE.finditer(out))
@@ -542,27 +647,42 @@ def normalize_glossary_terms(
 
         # 2. Match single-word canonical target or multi-word canonical target / transliteration window
         replaced = False
-        if len(canon_words) == 1 and len(canonical) >= 4:
-            max_dist = _max_allowed_distance(canonical)
+        if len(canon_words) == 1 and len(canon_bare) >= 4:
+            canon_is_plural = _is_hebrew_plural_form(canon_bare)
+            max_dist = min(1.5 if len(canon_bare) >= 7 else 1.0, _max_allowed_distance(canon_bare))
             best: Optional[Tuple[float, int, int, str]] = None
             for m in matches:
                 tok = m.group(1)
-                candidates = _hebrew_prefix_candidates(tok)
+                candidates = _hebrew_prefix_candidates(tok, allow_four_letter_split=canon_has_def)
                 for cand_pref, cand_stem in candidates:
                     if len(cand_stem) < 4:
                         continue
-                    ratio_len = min(len(cand_stem), len(canonical)) / float(max(len(cand_stem), len(canonical)))
-                    if ratio_len >= 0.68:
-                        dist = _weighted_edit_distance(cand_stem, canonical)
-                        if dist <= max_dist and (best is None or dist < best[0]):
-                            best = (dist, m.start(), m.end(), f"{cand_pref}{canonical}")
+                    # Never overwrite singular with plural or plural with singular
+                    if _is_hebrew_plural_form(cand_stem) != canon_is_plural:
+                        continue
+                    # Never replace an indefinite noun ("סוכן", "זרע") with a definite "ה"-prefixed canonical
+                    if canon_has_def and not cand_pref and cand_stem == canon_bare:
+                        continue
+                    # Require >= 5 chars and matching/confusable initial for edit-distance fuzzy snapping
+                    if len(canon_bare) >= 5 and _initials_compatible(cand_stem, canon_bare):
+                        ratio_len = min(len(cand_stem), len(canon_bare)) / float(max(len(cand_stem), len(canon_bare)))
+                        if ratio_len >= 0.75:
+                            dist = _weighted_edit_distance(cand_stem, canon_bare)
+                            if dist <= max_dist and (best is None or dist < best[0]):
+                                replacement = _attach_hebrew_prefix(
+                                    cand_pref, canonical, canonical_has_definite_he=canon_has_def
+                                )
+                                best = (dist, m.start(), m.end(), replacement)
                     if src_skel and len(src_skel) >= 4:
                         tok_skel = _hebrew_consonant_skeleton(cand_stem)
                         if len(tok_skel) >= 4 and _skeleton_similarity(tok_skel, src_skel) >= 0.80:
                             # Score slightly higher than exact ortho drift so closer match wins
                             score = 1.6 - _skeleton_similarity(tok_skel, src_skel)
                             if best is None or score < best[0]:
-                                best = (score, m.start(), m.end(), f"{cand_pref}{canonical}")
+                                replacement = _attach_hebrew_prefix(
+                                    cand_pref, canonical, canonical_has_definite_he=canon_has_def
+                                )
+                                best = (score, m.start(), m.end(), replacement)
             if best is not None:
                 out = _replace_span(out, best[1], best[2], best[3])
                 replaced = True
@@ -585,20 +705,38 @@ def normalize_glossary_terms(
                     )
                     if not contiguous:
                         continue
-                    first_pref, first_stem = _split_hebrew_prefix_and_stem(win[0].group(1))
+                    first_tok = win[0].group(1)
+                    allow_4 = canon_has_def and first_tok[1:] == canon_bare_words[0]
+                    first_pref, first_stem = _split_hebrew_prefix_and_stem(first_tok, allow_four_letter_split=allow_4)
+                    if canon_has_def and first_tok.startswith("ה"):
+                        first_pref, first_stem = "", first_tok
                     span_parts = [first_stem] + [w.group(1) for w in win[1:]]
                     joined_stem = " ".join(span_parts)
                     matched_window = False
                     if len(canon_words) == win_n:
-                        dist = _weighted_edit_distance(joined_stem, canonical)
-                        if dist <= _max_allowed_distance(canonical):
-                            matched_window = True
+                        if canon_has_def:
+                            if joined_stem == " ".join(canon_bare_words) and first_pref:
+                                matched_window = True
+                            elif (
+                                first_pref
+                                and len(canon_bare) >= 5
+                                and _initials_compatible(first_stem, canon_bare_words[0])
+                                and _weighted_edit_distance(joined_stem, " ".join(canon_bare_words)) <= min(1.5, _max_allowed_distance(canon_bare))
+                            ):
+                                matched_window = True
+                        else:
+                            dist = _weighted_edit_distance(joined_stem, canonical)
+                            if dist <= min(1.5, _max_allowed_distance(canonical)) and _initials_compatible(first_stem, canon_words[0]):
+                                matched_window = True
                     if not matched_window and src_skel and len(src_skel) >= 4:
                         win_skel = _hebrew_consonant_skeleton("".join(span_parts))
                         if len(win_skel) >= 4 and _skeleton_similarity(win_skel, src_skel) >= 0.80:
                             matched_window = True
                     if matched_window:
-                        out = _replace_span(out, win[0].start(), win[-1].end(), f"{first_pref}{canonical}")
+                        replacement = _attach_hebrew_prefix(
+                            first_pref, canonical, canonical_has_definite_he=canon_has_def
+                        )
+                        out = _replace_span(out, win[0].start(), win[-1].end(), replacement)
                         replaced = True
                         break
                 if replaced:
@@ -871,3 +1009,60 @@ def enforce_cross_chunk_consistency(
                 updated_indices.add(idx)
 
     return len(updated_indices)
+
+
+_PUNCT_NORM_RE = re.compile(r"[^\w\s]+", re.UNICODE)
+_SENTENCE_END_RE = re.compile(r"[.!?…]+(?:\s|$)")
+
+
+def _norm_for_leakage(text: str) -> str:
+    cleaned = _PUNCT_NORM_RE.sub(" ", strip_directional_marks(text or "")).casefold()
+    return " ".join(cleaned.split())
+
+
+def detect_cue_leakage_indices(
+    segments: Sequence[Any],
+    translation_map: Dict[int, str],
+) -> set[int]:
+    """Detect adjacent cue translations that strongly duplicate each other despite distinct source lines."""
+    ordered = [s for s in segments if (_get_seg_field(s, "segment_type", "DIALOGUE") or "DIALOGUE") != "ON_SCREEN"]
+    flagged: set[int] = set()
+    for i in range(len(ordered) - 1):
+        a = ordered[i]
+        b = ordered[i + 1]
+        idx_a = int(_get_seg_field(a, "index"))
+        idx_b = int(_get_seg_field(b, "index"))
+        raw_ta = (translation_map.get(idx_a) or "").strip()
+        raw_tb = (translation_map.get(idx_b) or "").strip()
+        if not raw_ta or not raw_tb:
+            continue
+
+        orig_a = _norm_for_leakage(_get_seg_field(a, "original_text", "") or "")
+        orig_b = _norm_for_leakage(_get_seg_field(b, "original_text", "") or "")
+        trans_a = _norm_for_leakage(raw_ta)
+        trans_b = _norm_for_leakage(raw_tb)
+
+        words_a = trans_a.split()
+        words_b = trans_b.split()
+        min_words = min(len(words_a), len(words_b))
+        if min_words < 3 or min(len(trans_a), len(trans_b)) < 12:
+            continue
+
+        orig_sim = difflib.SequenceMatcher(None, orig_a, orig_b).ratio()
+        if orig_sim >= 0.35:
+            continue
+
+        trans_sim = difflib.SequenceMatcher(None, trans_a, trans_b).ratio()
+        overlap = len(set(words_a) & set(words_b)) / float(max(1, min_words))
+        if trans_sim >= 0.70 or (min_words >= 4 and overlap >= 0.70):
+            flagged.add(idx_a)
+            flagged.add(idx_b)
+            # Also catch an absorbed-sentence predecessor (e.g. #1650 absorbed #1651 before #1651 leaked #1652)
+            if i > 0:
+                prev_seg = ordered[i - 1]
+                prev_idx = int(_get_seg_field(prev_seg, "index"))
+                prev_orig = (_get_seg_field(prev_seg, "original_text", "") or "").strip()
+                prev_trans = (translation_map.get(prev_idx) or "").strip()
+                if prev_trans and len(_SENTENCE_END_RE.findall(prev_orig)) <= 1 and len(_SENTENCE_END_RE.findall(prev_trans)) >= 2:
+                    flagged.add(prev_idx)
+    return flagged

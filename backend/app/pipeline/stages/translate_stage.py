@@ -476,12 +476,16 @@ class TranslateStage(PipelineStage):
 
         if getattr(ctx, "skip_end_credits", True):
             # Pre-translation: also covers on-screen cues reused from an earlier run or another source
-            from app.pipeline.credits_detect import drop_end_credit_onscreen
+            from app.pipeline.credits_detect import drop_end_credit_onscreen, drop_stray_one_word_onscreen
 
             ctx.refined_segments, dropped = drop_end_credit_onscreen(ctx.refined_segments, getattr(ctx, "duration", None))
             if dropped:
                 ctx.translated_segments = ctx.refined_segments
                 logger.info(f"{dropped} end-credit on-screen cue(s) removed before translation")
+            ctx.refined_segments, stray_dropped = drop_stray_one_word_onscreen(ctx.refined_segments, field="original_text")
+            if stray_dropped:
+                ctx.translated_segments = ctx.refined_segments
+                logger.info(f"{stray_dropped} stray 1-word on-screen cue(s) removed before translation")
 
         speakers_map = getattr(ctx, "speakers", None) or {}
         by_index: Dict[int, dict] = {s["index"]: s for s in ctx.refined_segments}
@@ -823,13 +827,18 @@ class TranslateStage(PipelineStage):
 
         if getattr(ctx, "skip_end_credits", True):
             # Post-translation: a non-English or misread source credit is recognizable once translated
-            from app.pipeline.credits_detect import drop_end_credit_onscreen
+            from app.pipeline.credits_detect import drop_end_credit_onscreen, drop_stray_one_word_onscreen
 
             ctx.refined_segments, dropped = drop_end_credit_onscreen(
                 ctx.refined_segments, getattr(ctx, "duration", None), field="translated_text"
             )
             if dropped:
                 logger.info(f"{dropped} translated end-credit on-screen cue(s) removed")
+            ctx.refined_segments, stray_dropped = drop_stray_one_word_onscreen(
+                ctx.refined_segments, field="translated_text"
+            )
+            if stray_dropped:
+                logger.info(f"{stray_dropped} translated stray 1-word on-screen cue(s) removed")
 
         ctx.refined_segments = split_dual_speaker_segments(
             ctx.refined_segments,
