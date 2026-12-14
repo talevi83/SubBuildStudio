@@ -1,6 +1,6 @@
 import logging
 import re
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from app.core.config import settings
 from app.core.glossary_profiles import (
     combine_context_notes,
@@ -51,10 +51,58 @@ _LISTENER_FIX_NOTE = (
 )
 
 
-def _format_speaker_info(speaker_id: Optional[str], speakers: Optional[Dict[str, Any]]) -> Optional[str]:
+def _format_speaker_info(
+    speaker_id: Optional[str],
+    speakers: Optional[Dict[str, Any]],
+    characters: Optional[List[Dict[str, Any]]] = None,
+) -> Optional[str]:
     from app.pipeline.speaker_match import format_speaker_identity
 
-    return format_speaker_identity(speaker_id, speakers)
+    return format_speaker_identity(speaker_id, speakers, characters)
+
+
+_SDH_LABEL_RE = re.compile(r"^\s*[-–—]?\s*(?:\[([^\]\n]{2,35})\]|\(([^)\n]{2,35})\)|([A-Z][A-Za-z.'\- ]{1,30}?)\s*:)\s*\S")
+_GENDERED_INFO_RE = re.compile(r"\b(?:male|female)\b", re.IGNORECASE)
+
+
+def _sdh_label_gender(original_text: str, characters: Optional[List[Dict[str, Any]]]) -> Optional[Tuple[str, str]]:
+    """Return `(label, gender)` when a single-speaker cue starts with an SDH tag naming a glossary character."""
+    from app.pipeline.speaker_match import glossary_gender_for_name
+
+    if not original_text or not characters:
+        return None
+    lines = [ln for ln in original_text.splitlines() if ln.strip()]
+    labelled = [m for m in (_SDH_LABEL_RE.match(ln) for ln in lines) if m]
+    if len(labelled) != 1 or not _SDH_LABEL_RE.match(lines[0]):
+        return None  # no tag, or two tagged speakers in one cue
+    m = labelled[0]
+    label = " ".join((m.group(1) or m.group(2) or m.group(3) or "").split())
+    gender = glossary_gender_for_name(label, characters)
+    if gender is None:
+        # "[DARCY]" for the glossary character "Darcy Tyler": match on the first name
+        first = label.split(" ")[0].casefold() if label else ""
+        for ch in characters:
+            if not isinstance(ch, dict) or not first:
+                continue
+            name_tokens = str(ch.get("name") or "").casefold().split()
+            if name_tokens and name_tokens[0] == first:
+                gender = glossary_gender_for_name(ch.get("name"), characters)
+                if gender:
+                    break
+    return (label.title() if label.isupper() else label, gender) if gender else None
+
+
+def _anchor_speaker_gender(speaker_info: Optional[str], original_text: str, characters: Optional[List[Dict[str, Any]]]) -> Optional[str]:
+    """Add the glossary gender of an SDH-tagged speaker when diarization gave no gender for the line."""
+    if speaker_info and _GENDERED_INFO_RE.search(speaker_info):
+        return speaker_info
+    tagged = _sdh_label_gender(original_text, characters)
+    if not tagged:
+        return speaker_info
+    label, gender = tagged
+    if speaker_info:
+        return f"{speaker_info.split(' (')[0]} ({label}, {gender})"
+    return f"{label} ({gender})"
 
 
 def _sync_glossary_to_speakers(glossary: Optional[Dict[str, Any]], speakers: Optional[Dict[str, Any]]) -> None:
@@ -279,6 +327,7 @@ class TranslateStage(PipelineStage):
         return GeminiTranslator(
             api_key=ctx.gemini_api_key_override,
             model_name=target_model,
+            batch_size=app_settings.translation_batch_size,
             thinking=ctx.gemini_thinking or (app_settings.translation.thinking if same_model else fallback_thinking),
             glossary_model=app_settings.glossary.model,
             glossary_thinking=app_settings.glossary.thinking,
@@ -439,6 +488,19 @@ class TranslateStage(PipelineStage):
                     await on_progress(100.0, None, None, ctx.translation_warning, None)
                 return
 
+        if getattr(ctx, "skip_end_credits", True):
+            # Pre-translation: also covers on-screen cues reused from an earlier run or another source
+            from app.pipeline.credits_detect import drop_end_credit_onscreen, drop_stray_one_word_onscreen
+
+            ctx.refined_segments, dropped = drop_end_credit_onscreen(ctx.refined_segments, getattr(ctx, "duration", None))
+            if dropped:
+                ctx.translated_segments = ctx.refined_segments
+                logger.info(f"{dropped} end-credit on-screen cue(s) removed before translation")
+            ctx.refined_segments, stray_dropped = drop_stray_one_word_onscreen(ctx.refined_segments, field="original_text")
+            if stray_dropped:
+                ctx.translated_segments = ctx.refined_segments
+                logger.info(f"{stray_dropped} stray 1-word on-screen cue(s) removed before translation")
+
         speakers_map = getattr(ctx, "speakers", None) or {}
         by_index: Dict[int, dict] = {s["index"]: s for s in ctx.refined_segments}
         all_segments: List[TranslatableSegment] = [
@@ -451,7 +513,11 @@ class TranslateStage(PipelineStage):
                 translation_failed=bool(s.get("translation_failed")),
                 segment_type=s.get("segment_type") or "DIALOGUE",
                 speaker=s.get("speaker"),
-                speaker_info=_format_speaker_info(s.get("speaker"), speakers_map),
+                speaker_info=_anchor_speaker_gender(
+                    _format_speaker_info(s.get("speaker"), speakers_map, (ctx.glossary or {}).get("characters")),
+                    s.get("original_text") or "",
+                    (ctx.glossary or {}).get("characters"),
+                ),
                 reference_text=s.get("reference_text"),
                 dual_source_kind=s.get("dual_source_kind"),
                 secondary_reference_text=s.get("secondary_reference_text"),
@@ -633,13 +699,19 @@ class TranslateStage(PipelineStage):
                     addressee_segments,
                     speakers_now,
                     (ctx.glossary or {}).get("characters"),
+                    terms=(ctx.glossary or {}).get("terms"),
                 )
             except Exception as exc:
                 logger.debug(f"Addressee inference skipped: {exc}")
 
             for seg_obj in all_segments:
                 trusted_sp = None if seg_obj.speaker in untrusted_speakers else seg_obj.speaker
-                seg_obj.speaker_info = _format_speaker_info(trusted_sp, speakers_now)
+                glossary_chars = (ctx.glossary or {}).get("characters")
+                seg_obj.speaker_info = _anchor_speaker_gender(
+                    _format_speaker_info(trusted_sp, speakers_now, glossary_chars),
+                    seg_obj.original_text or "",
+                    glossary_chars,
+                )
 
             import inspect
 
@@ -651,7 +723,8 @@ class TranslateStage(PipelineStage):
             try:
                 from app.core.user_settings import load_settings
 
-                if gendered_target and load_settings().cost_saver_mode and diarization_reliable:
+                user_cfg = load_settings()
+                if gendered_target and user_cfg.cost_saver_mode and diarization_reliable:
                     from app.pipeline.gender_pretag import parse_gender_tag, pretag_gender_hints
 
                     async def _on_local_batch() -> None:
@@ -669,6 +742,7 @@ class TranslateStage(PipelineStage):
                         speakers={k: v for k, v in (speakers_now or {}).items() if k not in untrusted_speakers},
                         addressees=records,
                         context_segments=all_segments,
+                        preferred_model=user_cfg.cost_saver_model,
                     )
                     by_seg_obj = {seg_obj.index: seg_obj for seg_obj in all_segments}
                     for seg_idx, tag in local_hints.items():
@@ -770,6 +844,21 @@ class TranslateStage(PipelineStage):
         from app.pipeline.segmentation import enforce_min_duration, merge_subsecond_cues
         from app.utils.speaker_split import split_dual_speaker_segments
 
+        if getattr(ctx, "skip_end_credits", True):
+            # Post-translation: a non-English or misread source credit is recognizable once translated
+            from app.pipeline.credits_detect import drop_end_credit_onscreen, drop_stray_one_word_onscreen
+
+            ctx.refined_segments, dropped = drop_end_credit_onscreen(
+                ctx.refined_segments, getattr(ctx, "duration", None), field="translated_text"
+            )
+            if dropped:
+                logger.info(f"{dropped} translated end-credit on-screen cue(s) removed")
+            ctx.refined_segments, stray_dropped = drop_stray_one_word_onscreen(
+                ctx.refined_segments, field="translated_text"
+            )
+            if stray_dropped:
+                logger.info(f"{stray_dropped} translated stray 1-word on-screen cue(s) removed")
+
         ctx.refined_segments = split_dual_speaker_segments(
             ctx.refined_segments,
             max_chars_per_line=settings.max_chars_per_line,
@@ -789,6 +878,11 @@ class TranslateStage(PipelineStage):
                 buffer_sec=0.05,
                 max_chars_per_line=settings.max_chars_per_line,
             )
+        from app.providers.translation.postprocess import enforce_dual_speaker_lines
+
+        dual_fixed = enforce_dual_speaker_lines(ctx.refined_segments)
+        if dual_fixed:
+            logger.warning(f"Restored dropped dual-speaker '- ' lines on {dual_fixed} segment(s) after layout passes")
         ctx.translated_segments = ctx.refined_segments
 
         failed = sum(1 for s in ctx.refined_segments if s.get("translation_failed"))

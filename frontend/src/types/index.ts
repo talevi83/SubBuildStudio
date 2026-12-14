@@ -557,7 +557,7 @@ export const isRtlLanguage = (lang?: string | null) =>
 // Settings, model catalog, pricing
 // ---------------------------------------------------------------------------
 
-export type AIProvider = 'google' | 'openai' | 'anthropic' | 'ollama';
+export type AIProvider = 'google' | 'openai' | 'anthropic' | 'openrouter' | 'ollama';
 export type ThinkingLevel = 'default' | 'off' | 'minimal' | 'low' | 'medium' | 'high';
 export type MediaResolution = 'low' | 'medium' | 'high';
 
@@ -633,6 +633,8 @@ export interface AppSettings {
   remove_sdh_speakers?: boolean;
   skip_end_credits?: boolean;
   cost_saver_mode?: boolean;
+  cost_saver_model?: string | null;
+  translation_batch_size?: number | null;
 }
 
 export interface CatalogModel {
@@ -716,12 +718,28 @@ export interface RefreshProvidersResponse {
   discovered_counts: Record<string, number>;
 }
 
+export interface OllamaLocalModelInfo {
+  name: string;
+  size_gb?: number | null;
+  param_billions?: number | null;
+  quantization?: string | null;
+  estimated_vram_gb?: number | null;
+  fit: 'optimal' | 'tight' | 'heavy' | 'cpu';
+  recommended: boolean;
+}
+
 export interface OllamaStatus {
   installed: boolean;
   running: boolean;
   models: string[];
+  model_details?: OllamaLocalModelInfo[];
+  auto_model?: string | null;
   selected_model: string | null;
   recommended_model: string;
+  gpu_name?: string | null;
+  vram_total_mb?: number | null;
+  vram_total_gb?: number | null;
+  cuda_available?: boolean;
   download_url: string;
   installing: boolean;
   step: string | null;

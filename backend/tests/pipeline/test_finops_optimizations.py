@@ -15,8 +15,10 @@ from app.core.user_settings import load_settings, save_settings
 from app.main import app
 from app.pipeline.context import PipelineContext, RawSegment
 from app.pipeline.gender_pretag import (
+    assess_local_model_for_gpu,
     find_ambiguous_segments,
     format_hints_for_context_notes,
+    list_local_ollama_models_with_fit,
     pick_ollama_model,
     pretag_gender_hints,
 )
@@ -143,10 +145,16 @@ async def test_gemini_translator_prunes_glossary_per_batch():
         def generate_content(self, model, contents, config):
             seen_instructions.append(config.system_instruction)
             payload = json.loads(contents)
+            per_id = {
+                1: "סלאטרי נמצא על גשר הפיקוד.",
+                2: "שמרו על המסלול הנוכחי.",
+                3: "ברק ירד אל חדר המנועים.",
+                4: "כן המפקד, מיד.",
+            }
             return types.SimpleNamespace(
                 text=json.dumps({
                     "translations": [
-                        {"index": it["id"], "translated_text": f"תרגום מלא של שורה מספר {it['id']}"}
+                        {"index": it["id"], "translated_text": per_id[it["id"]]}
                         for it in payload["target_batch"]
                     ]
                 })
@@ -478,3 +486,126 @@ async def test_ollama_setup_never_runs_an_installer_when_ollama_is_missing(monke
     assert ollama_setup._state["step"] == "failed"
     assert "https://ollama.com/download" in ollama_setup._state["error"]
     assert ollama_setup._state["installing"] is False
+
+
+def test_assess_local_model_for_gpu_and_cpu():
+    qwen7 = {"name": "qwen2.5:7b", "size": int(4.7 * (1024 ** 3)), "details": {"parameter_size": "7.6B"}}
+    qwen27 = {"name": "qwen3.8:27b", "size": int(16.8 * (1024 ** 3)), "details": {"parameter_size": "27B"}}
+    tiny = {"name": "qwen2.5:0.5b", "size": int(0.4 * (1024 ** 3)), "details": {"parameter_size": "0.5B"}}
+
+    # 8 GB GPU (e.g. RTX 3070 Laptop): 7b runs smoothly (starred), 27b is heavy (unstarred), 0.5b too tiny (unstarred)
+    r7_8gb = assess_local_model_for_gpu(qwen7, vram_total_mb=8192, cuda_available=True)
+    r27_8gb = assess_local_model_for_gpu(qwen27, vram_total_mb=8192, cuda_available=True)
+    r05_8gb = assess_local_model_for_gpu(tiny, vram_total_mb=8192, cuda_available=True)
+    assert r7_8gb["fit"] == "optimal" and r7_8gb["recommended"] is True
+    assert r27_8gb["fit"] == "heavy" and r27_8gb["recommended"] is False
+    assert r05_8gb["fit"] == "optimal" and r05_8gb["recommended"] is False
+
+    # 24 GB GPU (e.g. RTX 4090): both 7b and 27b fit cleanly and are starred
+    assert assess_local_model_for_gpu(qwen7, vram_total_mb=24576, cuda_available=True)["recommended"] is True
+    r27_24gb = assess_local_model_for_gpu(qwen27, vram_total_mb=24576, cuda_available=True)
+    assert r27_24gb["fit"] == "optimal" and r27_24gb["recommended"] is True
+
+    # CPU-only mode: 7b fits within 5.5 GB threshold, 27b does not
+    assert assess_local_model_for_gpu(qwen7, vram_total_mb=None, cuda_available=False)["recommended"] is False
+    qwen4 = {"name": "qwen3:4b", "size": int(2.6 * (1024 ** 3)), "details": {"parameter_size": "4B"}}
+    assert assess_local_model_for_gpu(qwen4, vram_total_mb=None, cuda_available=False)["recommended"] is True
+    assert assess_local_model_for_gpu(qwen27, vram_total_mb=None, cuda_available=False)["recommended"] is False
+
+
+def test_pick_ollama_model_respects_preference_gpu_fit_and_cloud_filter():
+    tags = [
+        {"name": "qwen3.8:27b", "size": int(16.8 * (1024 ** 3)), "details": {"parameter_size": "27B"}},
+        {"name": "gemma4:31b:cloud", "size": 0},
+        {"name": "qwen2.5:7b", "size": int(4.7 * (1024 ** 3)), "details": {"parameter_size": "7.6B"}},
+        {"name": "qwen3:8b", "size": int(5.2 * (1024 ** 3)), "details": {"parameter_size": "8.2B"}},
+    ]
+    # Cloud proxy entries are excluded from local text candidates
+    listed = list_local_ollama_models_with_fit(tags, vram_total_mb=8192, cuda_available=True)
+    names = [m["name"] for m in listed]
+    assert "gemma4:31b:cloud" not in names
+    # Starred GPU-fitting models come first (qwen3:8b ranked before qwen2.5:7b), heavy unstarred after
+    assert names[0] == "qwen3:8b"
+    assert listed[0]["recommended"] is True
+    assert listed[1]["name"] == "qwen2.5:7b" and listed[1]["recommended"] is True
+    assert listed[-1]["name"] == "qwen3.8:27b" and listed[-1]["recommended"] is False
+
+    # Auto mode on 8 GB VRAM skips heavy 27b and chooses modern qwen3:8b over qwen2.5:7b
+    assert pick_ollama_model(tags, vram_total_mb=8192, cuda_available=True) == "qwen3:8b"
+
+    # Explicit user preference overrides auto fit & ranking
+    assert pick_ollama_model(tags, preferred_model="qwen3.8:27b", vram_total_mb=8192, cuda_available=True) == "qwen3.8:27b"
+
+
+@pytest.mark.asyncio
+async def test_pretag_gender_hints_uses_preferred_model(monkeypatch):
+    posted_bodies = []
+
+    async def _fake_get(self, url, **kwargs):
+        return httpx.Response(
+            200,
+            json={"models": [{"name": "qwen2.5:7b"}, {"name": "qwen3.8:27b"}]},
+        )
+
+    async def _fake_post(self, url, json=None, **kwargs):
+        posted_bodies.append(json)
+        return httpx.Response(
+            200,
+            json={"response": '{"items": [{"index": 1, "speaker": "M", "to": "F"}]}'},
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", _fake_get)
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_post)
+
+    segs = [TranslatableSegment(1, 0, 2, "Sarah, are you ready?")]
+    hints = await pretag_gender_hints(
+        segs,
+        target_lang="Hebrew",
+        glossary={"characters": [{"name": "Sarah", "gender": "female"}]},
+        preferred_model="qwen3.8:27b",
+    )
+    assert hints == {1: "[Speaker: ?, To: F]"}
+    assert posted_bodies[-1]["model"] == "qwen3.8:27b"
+
+
+@pytest.mark.asyncio
+async def test_app_settings_normalizes_cost_saver_model_and_status_endpoint(monkeypatch):
+    from app.api.routes_settings import ollama_status
+    from app.core.user_settings import AppSettings
+    import app.core.hardware as hardware_mod
+
+    loaded = load_settings()
+    updated = AppSettings.model_validate({**loaded.model_dump(), "cost_saver_model": "  qwen3.8:27b  "})
+    assert updated.cost_saver_model == "qwen3.8:27b"
+    cleared = AppSettings.model_validate({**loaded.model_dump(), "cost_saver_model": "   "})
+    assert cleared.cost_saver_model is None
+    save_settings(updated)
+
+    monkeypatch.setattr(
+        hardware_mod,
+        "get_hardware_info",
+        lambda: {"gpu_name": "NVIDIA GeForce RTX 3070", "vram_total_mb": 8192, "cuda_available": True},
+    )
+
+    async def _fake_get(self, url, **kwargs):
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {"name": "qwen2.5:7b", "size": int(4.7 * (1024 ** 3)), "details": {"parameter_size": "7.6B"}},
+                    {"name": "qwen3.8:27b", "size": int(16.8 * (1024 ** 3)), "details": {"parameter_size": "27B"}},
+                ]
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", _fake_get)
+
+    data = await ollama_status()
+    assert data["selected_model"] == "qwen3.8:27b"
+    assert data["auto_model"] == "qwen2.5:7b"
+    assert data["gpu_name"] == "NVIDIA GeForce RTX 3070"
+    assert data["vram_total_gb"] == 8.0
+    by_name = {m["name"]: m for m in data["model_details"]}
+    assert by_name["qwen2.5:7b"]["recommended"] is True
+    assert by_name["qwen3.8:27b"]["recommended"] is False
+    assert by_name["qwen3.8:27b"]["fit"] == "heavy"

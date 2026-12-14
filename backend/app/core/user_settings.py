@@ -6,9 +6,9 @@ Environment variables (.env) provide the initial defaults; once saved from the U
 import json
 import logging
 import threading
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.config import settings
 from app.core.model_catalog import (
@@ -62,6 +62,30 @@ class AppSettings(BaseModel):
     remove_sdh_speakers: bool = False
     skip_end_credits: bool = True
     cost_saver_mode: bool = False
+    cost_saver_model: Optional[str] = None
+    translation_batch_size: Optional[int] = Field(default=None, ge=5, le=100)
+
+    @field_validator("translation_batch_size", mode="before")
+    @classmethod
+    def _normalize_translation_batch_size(cls, v: Any) -> Optional[int]:
+        if v is None:
+            return None
+        if isinstance(v, str):
+            cleaned = v.strip()
+            if not cleaned or cleaned == "0":
+                return None
+            return int(cleaned)
+        if not isinstance(v, bool) and v == 0:
+            return None
+        return v
+
+    @field_validator("cost_saver_model", mode="before")
+    @classmethod
+    def _normalize_cost_saver_model(cls, v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = str(v).strip()
+        return cleaned or None
 
     @model_validator(mode="after")
     def _check_tasks(self):
@@ -118,6 +142,8 @@ def _defaults() -> AppSettings:
         calls[task] = GeminiCallSettings(model=model, thinking=_thinking_for(model, task))
     return AppSettings(
         cost_saver_mode=settings.cost_saver_mode,
+        cost_saver_model=getattr(settings, "cost_saver_model", None),
+        translation_batch_size=None,
         onscreen_frame_max_width=getattr(settings, "onscreen_frame_max_width", 640),
         onscreen_position=getattr(settings, "onscreen_position", "top_center"),
         convert_to_metric=getattr(settings, "convert_to_metric", False),

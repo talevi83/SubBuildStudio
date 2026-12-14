@@ -28,11 +28,12 @@ from app.core.private_files import write_private_text
 
 logger = logging.getLogger(__name__)
 
-ProviderName = Literal["google", "openai", "anthropic", "ollama"]
-PROVIDERS: tuple[ProviderName, ...] = ("google", "openai", "anthropic", "ollama")
+ProviderName = Literal["google", "openai", "anthropic", "openrouter", "ollama"]
+PROVIDERS: tuple[ProviderName, ...] = ("google", "openai", "anthropic", "openrouter", "ollama")
 
 OLLAMA_LOCAL_DEFAULT_URL = "http://localhost:11434"
 OLLAMA_CLOUD_DEFAULT_URL = "https://ollama.com"
+OPENROUTER_DEFAULT_URL = "https://openrouter.ai/api/v1"
 
 _lock = threading.Lock()
 

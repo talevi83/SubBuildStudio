@@ -303,17 +303,135 @@ def _any_sentence(pattern: "re.Pattern[str]", sentences: Sequence[str]) -> bool:
     return any(pattern.search(s) for s in sentences)
 
 
+_COMPOUND_VOCATIVE_AND_RE = re.compile(
+    r"^\s*(?:[-–—]\s*)?(?:(?:hey|hi|listen|look|come\s+on|well|sorry|please)\s*,?\s+)?"
+    r"([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+)?)\s+(?:and|&)\s+"
+    r"([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+)?)\s*[,!]",
+)
+_COMMA_LIST_VOCATIVE_RE = re.compile(
+    r"^\s*(?:[-–—]\s*)?(?:(?:hey|hi|listen|look|come\s+on|well|sorry|please)\s*,?\s+)?"
+    r"([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+)?)\s*,\s*"
+    r"([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+)?)\s*[,!]",
+)
+_NOT_VOCATIVE_NAME = frozenset({
+    "yes", "no", "well", "please", "sorry", "thanks", "okay", "ok", "hey", "hi", "hello",
+    "wait", "stop", "listen", "look", "god", "jesus", "christ", "lord", "sir", "ma'am",
+    "madam", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "january", "february", "march", "april", "may", "june", "july", "august", "september",
+    "october", "november", "december",
+})
+
+
+_SINGULAR_TERM_NOTE_RE = re.compile(
+    r"\b(?:nickname|alias|character|person|city|state|country|place|brand|product|song|film|movie|book|law|statute|callsign|call\s*sign)\b"
+    r"|כינוי|דמות|עיר|מדינה|מקום|מותג|שיר|סרט|ספר|חוק|סעיף|אות\s*קריאה",
+    re.IGNORECASE,
+)
+_HEB_CHAR_CHECK_RE = re.compile(r"[\u0590-\u05FF]")
+
+
+def _is_plural_group_term(tm: Dict[str, Any], singular_char_names: set[str]) -> bool:
+    """True only when a glossary term names an actual plural group/faction (not a nickname like Lucky Charms)."""
+    src = str(tm.get("source") or "").strip()
+    if len(src) < 4 or not src[0].isupper():
+        return False
+    low = src.lower()
+    if low in singular_char_names:
+        return False
+    if not low.endswith("s") or low.endswith(("ss", "us", "is", "as")):
+        return False
+    notes = str(tm.get("notes") or "")
+    if _SINGULAR_TERM_NOTE_RE.search(notes):
+        return False
+    trans = str(tm.get("translation") or "").strip()
+    if trans and _HEB_CHAR_CHECK_RE.search(trans):
+        # Take the first slash option if the glossary lists alternatives
+        first_opt = trans.split("/")[0].strip()
+        last_word = first_opt.split()[-1].strip(".,!?\"'׳״-") if first_opt else ""
+        if not (len(last_word) >= 5 and (last_word.endswith("ות") or (last_word.endswith("ים") and not last_word.endswith("יים")))):
+            return False
+    elif " " in src:
+        # Multi-word English terms without a plural Hebrew translation are rarely plural group vocatives
+        return False
+    return True
+
+
+def _has_plural_named_vocatives(
+    text: str,
+    sentences: Sequence[str],
+    alias_to_char: Sequence[Tuple[str, int]],
+    char_by_idx: Dict[int, Dict[str, Any]],
+    terms: Optional[Sequence[Dict[str, Any]]] = None,
+) -> bool:
+    """Return True when the line addresses a plural faction/group or multiple named targets."""
+    # 1. Plural faction/group terms from the glossary (e.g. "Autobots", "Decepticons")
+    plural_group_names: set[str] = set()
+    singular_char_names: set[str] = set()
+    for ch in char_by_idx.values():
+        g = str(ch.get("gender") or "").strip().lower()
+        name = str(ch.get("name") or "").strip()
+        if not name:
+            continue
+        if g in ("mixed group", "plural"):
+            plural_group_names.add(name.casefold())
+        else:
+            singular_char_names.add(name.casefold())
+    for tm in (terms or ()):
+        if not isinstance(tm, dict):
+            continue
+        if _is_plural_group_term(tm, singular_char_names):
+            plural_group_names.add(str(tm.get("source") or "").strip().casefold())
+
+    for s in sentences:
+        for grp in plural_group_names:
+            if re.search(rf"(?<![A-Za-z0-9_]){re.escape(grp)}(?![A-Za-z0-9_])\s*[,!?.]", s, re.IGNORECASE):
+                return True
+        for pattern in (_COMPOUND_VOCATIVE_AND_RE, _COMMA_LIST_VOCATIVE_RE):
+            m = pattern.match(s)
+            if not m:
+                continue
+            first, second = m.group(1).strip(), m.group(2).strip()
+            if first.casefold() in _NOT_VOCATIVE_NAME or second.casefold() in _NOT_VOCATIVE_NAME:
+                continue
+            if first.casefold() == second.casefold():
+                continue
+            # Two distinct capitalized vocatives before a comma/exclamation + 2nd-person cue or plural group noun
+            second_is_plural_group = (
+                second.casefold() in plural_group_names
+                or (len(second) >= 5 and second.endswith("s") and not second.endswith(("ss", "us", "is", "as")))
+            )
+            tail = s[m.end():].strip()
+            if second_is_plural_group or needs_listener_gender(s) or needs_listener_gender(tail):
+                return True
+    return False
+
+
 def _direct_evidence(
     text: str,
     speaker: str,
     alias_to_char: Sequence[Tuple[str, int]],
     char_by_idx: Dict[int, Dict[str, Any]],
     speakers: Optional[Dict[str, Any]],
+    terms: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Optional[AddresseeRecord]:
     """What the line itself says about its listener (plural address, a name, an honorific)."""
+    if _DUAL_SPEAKER_LINE_RE.search(text or ""):
+        turns = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+        needing = [ln for ln in turns if needs_listener_gender(ln)]
+        if len(needing) != 1:
+            return None
+        # Only one turn in this two-speaker cue has 2nd-person forms (e.g. "- Dad!\n- Tessa! Break the glass!").
+        # Scope direct evidence exclusively to that turn so the other turn's vocative ("Dad") never bleeds over.
+        text = needing[0]
+
     sentences = _sentences(text) or [text]
 
-    if _PLURAL_PHRASE_RE.search(text) or _YOURSELVES_RE.search(text) or _any_sentence(_PLURAL_VOCATIVE_RE, sentences):
+    if (
+        _PLURAL_PHRASE_RE.search(text)
+        or _YOURSELVES_RE.search(text)
+        or _any_sentence(_PLURAL_VOCATIVE_RE, sentences)
+        or _has_plural_named_vocatives(text, sentences, alias_to_char, char_by_idx, terms)
+    ):
         all_female = _any_sentence(_FEMALE_GROUP_RE, sentences) and not _LADIES_AND_GENTLEMEN_RE.search(text)
         return AddresseeRecord(
             gender="female" if all_female else "mixed", number="plural", confidence=CONF_PLURAL, source="plural"
@@ -577,6 +695,7 @@ def resolve_addressees(
     manual: Optional[Dict[int, Any]] = None,
     max_turn_gap: float = 4.5,
     scene_gap: float = SCENE_GAP_SECONDS,
+    terms: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[int, AddresseeRecord]:
     """Resolve the listener of every dialogue line: `{segment index: AddresseeRecord}`.
 
@@ -631,7 +750,7 @@ def resolve_addressees(
             tagged_rec.used = None
             direct[i] = tagged_rec
         elif texts[i]:
-            direct[i] = _direct_evidence(texts[i], _speaker_of(seg), alias_to_char, char_by_idx, speakers)
+            direct[i] = _direct_evidence(texts[i], _speaker_of(seg), alias_to_char, char_by_idx, speakers, terms=terms)
 
     # One sentence cut over two subtitles has one listener
     for _ in range(2):

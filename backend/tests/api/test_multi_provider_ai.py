@@ -429,7 +429,7 @@ async def test_ollama_passes_num_ctx_and_inlined_schema_with_fallback(monkeypatc
     await call_text_json(spec, system_instruction="sys", prompt="prompt", schema_cls=TranslationBatchResponseSchema)
     first = seen[0]
     assert first["options"]["num_ctx"] >= 16384
-    assert first["options"]["num_predict"] == 8192
+    assert first["options"]["num_predict"] == 16384  # Gemma 4 thinking headroom
     assert isinstance(first["format"], dict)
     assert "$defs" not in first["format"]
     assert "translations" in (first["format"].get("properties") or {})

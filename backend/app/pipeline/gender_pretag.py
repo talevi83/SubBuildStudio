@@ -29,8 +29,156 @@ OLLAMA_GENERATE_URL = f"{OLLAMA_BASE_URL}/api/generate"
 PRETAG_CONTEXT_LINES = 3
 PRETAG_MAX_SCENE_LINES = 32
 
-PREFERRED_FAMILIES = ("qwen2.5", "gemma", "llama")
+PREFERRED_FAMILIES = (
+    "qwen3",
+    "qwen4",
+    "qwen2.5",
+    "gemma4",
+    "gemma3",
+    "gemma",
+    "llama3",
+    "llama",
+    "mistral",
+    "deepseek",
+)
 PRETAG_BATCH_SIZE = 15
+
+_PARAM_SIZE_RE = re.compile(r"(?:^|[:\-_])e?(\d+(?:\.\d+)?)([bm])(?=$|[:\-_])", re.IGNORECASE)
+_DETAIL_PARAM_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([bm])", re.IGNORECASE)
+
+
+def _is_local_text_candidate(name: str) -> bool:
+    cleaned = (name or "").strip()
+    if not cleaned:
+        return False
+    lower = cleaned.lower()
+    if "embed" in lower or "nomic" in lower or "bge" in lower:
+        return False
+    if lower.endswith((":cloud", "-cloud")) or ":cloud" in lower:
+        return False
+    return True
+
+
+def parse_param_billions(name: str, details: Optional[Dict[str, Any]] = None) -> Optional[float]:
+    """Parse parameter size in billions from Ollama `details.parameter_size` or model tag."""
+    if isinstance(details, dict):
+        raw_param = str(details.get("parameter_size") or "").strip()
+        if raw_param:
+            m = _DETAIL_PARAM_RE.search(raw_param)
+            if m:
+                val = float(m.group(1))
+                return round(val / 1000.0, 3) if m.group(2).lower() == "m" else val
+    m = _PARAM_SIZE_RE.search(name or "")
+    if m:
+        val = float(m.group(1))
+        return round(val / 1000.0, 3) if m.group(2).lower() == "m" else val
+    return None
+
+
+def assess_local_model_for_gpu(
+    item: Dict[str, Any],
+    vram_total_mb: Optional[int],
+    cuda_available: bool = True,
+) -> Dict[str, Any]:
+    """Evaluate how well a local Ollama model fits the user's GPU VRAM."""
+    name = str(item.get("name") or item.get("model") or "").strip()
+    details = item.get("details") if isinstance(item.get("details"), dict) else {}
+    size_bytes = item.get("size")
+    size_gb = round(size_bytes / (1024 ** 3), 1) if isinstance(size_bytes, (int, float)) and size_bytes > 0 else None
+    param_b = parse_param_billions(name, details)
+    quant = str(details.get("quantization_level") or "").strip() or None
+
+    if size_gb is not None:
+        estimated_vram_gb: Optional[float] = round(size_gb * 1.15 + 0.6, 1)
+    elif param_b is not None:
+        estimated_vram_gb = round(param_b * 0.62 + 0.6, 1)
+    else:
+        estimated_vram_gb = None
+
+    has_gpu = bool(cuda_available and vram_total_mb and vram_total_mb > 0)
+    if has_gpu:
+        vram_gb = float(vram_total_mb) / 1024.0
+        usable_gb = vram_gb * 0.88
+        min_params = 1.5 if vram_gb < 5.0 else 3.0
+        if estimated_vram_gb is None or estimated_vram_gb <= usable_gb:
+            fit = "optimal"
+            recommended = param_b is None or param_b >= min_params
+        elif estimated_vram_gb <= vram_gb * 1.05:
+            fit = "tight"
+            recommended = False
+        else:
+            fit = "heavy"
+            recommended = False
+    else:
+        fit = "cpu"
+        recommended = bool(
+            estimated_vram_gb is not None
+            and estimated_vram_gb <= 5.5
+            and (param_b is None or param_b >= 3.0)
+        )
+
+    return {
+        "name": name,
+        "size_gb": size_gb,
+        "param_billions": param_b,
+        "quantization": quant,
+        "estimated_vram_gb": estimated_vram_gb,
+        "fit": fit,
+        "recommended": recommended,
+    }
+
+
+def _family_rank(name: str) -> int:
+    lower = name.lower()
+    for idx, pref in enumerate(PREFERRED_FAMILIES):
+        if pref in lower:
+            return idx
+    return len(PREFERRED_FAMILIES)
+
+
+def list_local_ollama_models_with_fit(
+    models_payload: Sequence[Dict[str, Any]],
+    vram_total_mb: Optional[int] = None,
+    cuda_available: bool = True,
+) -> List[Dict[str, Any]]:
+    """Assess all local text models in an Ollama `/api/tags` payload and sort best-fitting first."""
+    seen: set[str] = set()
+    assessed: List[Dict[str, Any]] = []
+    for item in models_payload or ():
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("model") or "").strip()
+        if not _is_local_text_candidate(name) or name in seen:
+            continue
+        seen.add(name)
+        assessed.append(assess_local_model_for_gpu(item, vram_total_mb, cuda_available=cuda_available))
+
+    assessed.sort(
+        key=lambda m: (
+            0 if m["recommended"] else 1,
+            _family_rank(m["name"]),
+            -(m["param_billions"] or 0.0) if m["recommended"] else 0.0,
+            m["name"].lower(),
+        )
+    )
+    return assessed
+
+
+def _match_preferred_model(candidates: Sequence[str], preferred_model: Optional[str]) -> Optional[str]:
+    pref = (preferred_model or "").strip()
+    if not pref:
+        return None
+    pref_low = pref.lower()
+    for name in candidates:
+        if name.lower() == pref_low:
+            return name
+    pref_base = pref_low[:-len(":latest")] if pref_low.endswith(":latest") else pref_low
+    for name in candidates:
+        n_low = name.lower()
+        n_base = n_low[:-len(":latest")] if n_low.endswith(":latest") else n_low
+        if n_base == pref_base:
+            return name
+    return None
 
 
 def _is_ambiguous(text: Optional[str]) -> bool:
@@ -46,26 +194,47 @@ def is_gendered_target_language(target_lang: Optional[str]) -> bool:
     return norm in ("hebrew", "he", "עברית", "arabic", "ar", "ערבית", "العربية")
 
 
-def pick_ollama_model(models_payload: Sequence[Dict[str, Any]]) -> Optional[str]:
+def pick_ollama_model(
+    models_payload: Sequence[Dict[str, Any]],
+    preferred_model: Optional[str] = None,
+    vram_total_mb: Optional[int] = None,
+    cuda_available: bool = True,
+) -> Optional[str]:
     """Choose the best available local text model from Ollama's `/api/tags` list."""
-    names: List[str] = []
+    candidates: List[Tuple[str, Dict[str, Any]]] = []
     for item in models_payload or ():
         if not isinstance(item, dict):
             continue
         name = str(item.get("name") or item.get("model") or "").strip()
-        if not name:
+        if not _is_local_text_candidate(name):
             continue
-        lower = name.lower()
-        if "embed" in lower or "nomic" in lower or "bge" in lower:
-            continue
-        names.append(name)
-    if not names:
+        candidates.append((name, item))
+    if not candidates:
         return None
+
+    candidate_names = [name for name, _ in candidates]
+    matched_pref = _match_preferred_model(candidate_names, preferred_model)
+    if matched_pref:
+        return matched_pref
+
+    if vram_total_mb is not None and vram_total_mb > 0:
+        assessed = [
+            assess_local_model_for_gpu(item, vram_total_mb, cuda_available=cuda_available)
+            for _name, item in candidates
+        ]
+        pool = [c["name"] for c in assessed if c["recommended"]]
+        if not pool:
+            pool = [c["name"] for c in assessed if c["fit"] in ("optimal", "tight")]
+        if not pool:
+            pool = candidate_names
+    else:
+        pool = candidate_names
+
     for pref in PREFERRED_FAMILIES:
-        for name in names:
+        for name in pool:
             if pref in name.lower():
                 return name
-    return names[0]
+    return pool[0]
 
 
 def _field(seg: Any, name: str, default: Any = None) -> Any:
@@ -152,8 +321,23 @@ def parse_gender_tag(tag: str) -> tuple[Optional[str], Optional[str]]:
     return sp_map.get(m.group(1).upper()), to_map.get(m.group(2).upper())
 
 
-async def detect_ollama_model(timeout: float = 2.0) -> Optional[str]:
+async def detect_ollama_model(
+    timeout: float = 2.0,
+    preferred_model: Optional[str] = None,
+    vram_total_mb: Optional[int] = None,
+    cuda_available: Optional[bool] = None,
+) -> Optional[str]:
     """Ping local Ollama; return the chosen model name or None if unreachable / empty."""
+    if preferred_model is None and vram_total_mb is None:
+        try:
+            from app.core.hardware import get_hardware_info
+
+            hw = get_hardware_info()
+            vram_total_mb = hw.get("vram_total_mb")
+            if cuda_available is None:
+                cuda_available = bool(hw.get("cuda_available"))
+        except Exception:
+            pass
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.get(OLLAMA_TAGS_URL)
@@ -161,7 +345,12 @@ async def detect_ollama_model(timeout: float = 2.0) -> Optional[str]:
                 return None
             data = resp.json()
             models = data.get("models") if isinstance(data, dict) else None
-            return pick_ollama_model(models or [])
+            return pick_ollama_model(
+                models or [],
+                preferred_model=preferred_model,
+                vram_total_mb=vram_total_mb,
+                cuda_available=True if cuda_available is None else bool(cuda_available),
+            )
     except Exception as e:
         logger.debug(f"Local Ollama not available ({e}); skipping local gender pre-tagging")
         return None
@@ -304,6 +493,7 @@ async def pretag_gender_hints(
     speakers: Optional[Dict[str, Any]] = None,
     addressees: Optional[Dict[int, Any]] = None,
     context_segments: Optional[Sequence[Any]] = None,
+    preferred_model: Optional[str] = None,
 ) -> Dict[int, str]:
     """
     Query local Ollama for the still-open lines and return `{segment_index: "[Speaker: M/F, To: M/F/G]"}`.
@@ -346,7 +536,7 @@ async def pretag_gender_hints(
     if not asked:
         return {}
 
-    model = await detect_ollama_model(timeout=2.0)
+    model = await detect_ollama_model(timeout=2.0, preferred_model=preferred_model)
     if not model:
         return {}
 

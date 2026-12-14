@@ -304,22 +304,37 @@ _EXPLICIT_CREDIT_TEXT_RE = re.compile(
       | \bedited\s+by\b
       | \bfilm\s+editor\b
       | \b(original\s+)?music\s+(composed\s+)?by\b
+      | \bmusic\s+supervisor\b
       | \bscore\s+by\b
-      | \bcasting\s+by\b
+      | \bcasting\s+(by|director)\b
       | \bcostume\s+design(er)?\b
-      | \bvisual\s+effects\b
+      | \bvisual\s+effects(\s+(by|supervisor))?\b
       | \bspecial\s+effects\b
       | \bsound\s+(designer|re[\s\-]?recording|mixer|supervisor|editor)\b
       | \bstunt\s+coordinator\b
+      | \bstunts?\s+by\b
+      | \bsecond\s+unit\b
       | \bunit\s+production\s+manager\b
+      | \bexecutive\s+in\s+charge\b
       | \b(first|second)\s+assistant\s+director\b
       | \bart\s+director\b
       | \bset\s+decorator\b
-      | \bmake[\s\-]?up\s+department\b
+      | \bcolorist\b
+      | \b(hair|makeup|make[\s\-]?up)\s+(by|department)\b
+      | \b(co[\s\-]?)?starring\b
+      | \bguest\s+starring\b
+      | \bspecial\s+thanks\b
+      | \btranslated\s+by\b
       | \bin\s+association\s+with\b
       | \ba\s+[\w\s]{2,25}\s+production\b
       | \bdistributed\s+by\b
       | \b(subtitles?|subtitled|captions?|captioned|synced|resync|transcribed|encoded|ripped)\s+(and\s+corrected\s+)?by\b
+      | בוים\s+על\s+ידי
+      | הופק\s+על\s+ידי
+      | נכתב\s+על\s+ידי
+      | תורגם\s+על\s+ידי
+      | תרגום\s*:
+      | כתוביות\s*:
       | \bopensubtitles\b
       | \baddic7ed\b
       | \bsubscene\b
@@ -392,6 +407,136 @@ def is_stinger_narrative_card(text: str) -> bool:
     return bool(_NARRATIVE_STINGER_CARD_RE.search(clean))
 
 
+_CAST_HEADER_RE = re.compile(
+    r"^\s*(?:main\s+cast|cast|credits|end\s+credits|guest\s+starring|co-?starring|starring|featuring)\s*(?:[:\-—\n]|$)",
+    re.IGNORECASE,
+)
+_CAST_ROLE_LINE_RE = re.compile(
+    r"^\s*[A-Z][A-Za-z.'\-]+(?:\s+[A-Z][A-Za-z.'\-]+){1,3}\s+(?:as|\.{2,}|—)\s+[A-Z][A-Za-z0-9 .'\-]+\s*$"
+)
+_PERSON_NAME_LINE_RE = re.compile(r"^\s*[A-Z][A-Za-z.'\-]+(?:\s+[A-Z][A-Za-z.'\-]+){1,3}\s*$")
+
+
+def is_credit_cast_list(text: str) -> bool:
+    """Return True if `text` looks like a cast or crew credit list card."""
+    if not text or not text.strip() or is_stinger_narrative_card(text):
+        return False
+    clean = _strip_brackets(text)
+    if not clean:
+        return False
+    lines = [ln.strip() for ln in re.split(r"[\n—]+", clean) if ln.strip()]
+    if len(lines) >= 2 and _CAST_HEADER_RE.match(lines[0]):
+        if sum(1 for ln in lines[1:] if _PERSON_NAME_LINE_RE.match(ln) or _CAST_ROLE_LINE_RE.match(ln)) >= 1:
+            return True
+    if sum(1 for ln in lines if _CAST_ROLE_LINE_RE.match(ln)) >= 2:
+        return True
+    return False
+
+
+# Looser credit wording, trusted only near the end of the video: OCR misreads of "<Role> by"
+# ("Dlrected bv"), Hebrew/Arabic credit lines (including a source credit already translated).
+_END_CREDIT_FUZZY_RE = re.compile(
+    r"""(
+        ^\W*(?:[A-Za-z]{3,15}\s+){0,2}[A-Za-z]{3,15}\s+b[yv]\b
+      | (?:בוים|בוימה|הופק|נכתב|תורגם|תורגמו|תורגמה|סונכרן|עובד)\s+(?:על\s*ידי|בידי|ע["״]י)
+      | ^\W*(?:בימוי|תסריט|הפקה|הפקת|תרגום|כתוביות|סנכרון|מוזיקה|צילום|עריכה|ליהוק|שחקנים)\W*$
+      | ^\W*(?:בימוי|תסריט|הפקה|תרגום|כתוביות|סנכרון)\s*[:\-—]
+      | ترجم | تعديل\s+التوقيت | مزامنة | إخراج | سيناريو | بطولة | إنتاج
+    )""",
+    re.IGNORECASE | re.VERBOSE,
+)
+
+
+def is_end_credit_cue(text: str, start_time: float, duration: Optional[float]) -> bool:
+    """True if an on-screen cue is end-credit text.
+
+    Explicit credits are dropped anywhere; looser patterns (OCR misreads, Hebrew/Arabic credit
+    lines) only inside the tail of the video (the last 4 minutes, or 5% for long videos).
+    """
+    if not text or not text.strip() or is_stinger_narrative_card(text):
+        return False
+    if is_explicit_credit_text(text):
+        return True
+    if not duration or duration <= 0:
+        return False
+    tail = max(240.0, 0.05 * float(duration))
+    if float(start_time) < float(duration) - tail:
+        return False
+    clean = _strip_brackets(text)
+    return len(clean.split()) <= 8 and bool(_END_CREDIT_FUZZY_RE.search(clean))
+
+
+def drop_end_credit_onscreen(
+    segments: List[Dict[str, Any]],
+    duration: Optional[float],
+    field: str = "original_text",
+) -> Tuple[List[Dict[str, Any]], int]:
+    """Remove ON_SCREEN segments whose `field` text is end-credit text. Returns `(kept, dropped_count)`.
+
+    Runs on every on-screen cue that reaches translation, whether it came from a fresh OCR scan, an
+    earlier run's stored segments, a forced subtitle track or another subtitle source.
+    """
+    eff_duration = duration or max((float(s.get("end_time") or 0.0) for s in segments), default=0.0)
+    kept: List[Dict[str, Any]] = []
+    dropped = 0
+    for seg in segments:
+        if (seg.get("segment_type") or "DIALOGUE") == "ON_SCREEN" and is_end_credit_cue(
+            seg.get(field) or "", float(seg.get("start_time") or 0.0), eff_duration
+        ):
+            logger.info(f"End-credit on-screen cue at {float(seg.get('start_time') or 0.0):.1f}s dropped: {seg.get(field)!r}")
+            dropped += 1
+            continue
+        kept.append(seg)
+    return kept, dropped
+
+
+_STRAY_ONE_WORD_ONSCREEN_FILLERS = frozenset({
+    # Hebrew
+    "בסדר", "טוב", "כן", "לא", "אוקיי", "אוקי", "מה", "רגע", "שנייה", "נו",
+    "היי", "שלום", "תודה", "סליחה", "אוי", "אה", "הא", "וואו", "קדימה", "די",
+    "ממש", "נכון", "בטח", "ברור", "כמובן", "אולי",
+    # English
+    "ok", "okay", "yes", "yeah", "yep", "no", "nope", "fine", "right", "alright",
+    "well", "hey", "hi", "hello", "oh", "ah", "uh", "um", "what", "wait",
+    "sorry", "thanks", "sure", "wow", "please", "stop", "run", "go",
+    # Arabic (diacritic-stripped)
+    "حسن", "حسنا", "نعم", "اجل", "لا", "ماذا", "اوه", "اه", "شكرا", "عفوا",
+    "اسف", "تمام", "هيا", "انتظر", "توقف", "طيب", "حقا",
+})
+_AR_DIACRITIC_STRIP_RE = re.compile(r"[\u064B-\u065F\u0670\u0640]")
+
+
+def is_stray_one_word_onscreen(text: str) -> bool:
+    """True when an ON_SCREEN cue is just a single conversational filler word (e.g. `[בסדר.]`, `حسنٌ`)."""
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    cleaned = _AR_DIACRITIC_STRIP_RE.sub("", raw)
+    cleaned = re.sub(r"[أإآ]", "ا", cleaned)
+    cleaned = cleaned.strip("[](){}\"'«»“”׳״.,!?:;-–— \t\r\n")
+    if not cleaned or " " in cleaned or any(ch.isdigit() for ch in cleaned):
+        return False
+    return cleaned.casefold() in _STRAY_ONE_WORD_ONSCREEN_FILLERS
+
+
+def drop_stray_one_word_onscreen(
+    segments: List[Dict[str, Any]],
+    field: str = "translated_text",
+) -> Tuple[List[Dict[str, Any]], int]:
+    """Remove ON_SCREEN cues that are stray 1-word dialogue fillers while keeping real signs/titles."""
+    kept: List[Dict[str, Any]] = []
+    dropped = 0
+    for seg in segments:
+        if (seg.get("segment_type") or "DIALOGUE") == "ON_SCREEN" and is_stray_one_word_onscreen(seg.get(field) or ""):
+            logger.info(
+                f"Stray 1-word ON_SCREEN filler at {float(seg.get('start_time') or 0.0):.1f}s dropped: {seg.get(field)!r}"
+            )
+            dropped += 1
+            continue
+        kept.append(seg)
+    return kept, dropped
+
+
 def is_explicit_credit_text(text: str) -> bool:
     """
     Return True if `text` is an unmistakable cast/crew credit, subtitle vendor tag,
@@ -402,7 +547,7 @@ def is_explicit_credit_text(text: str) -> bool:
     if is_stinger_narrative_card(text):
         return False
     clean = _strip_brackets(text)
-    if _EXPLICIT_CREDIT_TEXT_RE.search(clean) or _TAIL_HALLUCINATION_RE.match(clean):
+    if _EXPLICIT_CREDIT_TEXT_RE.search(clean) or _TAIL_HALLUCINATION_RE.match(clean) or is_credit_cast_list(clean):
         return True
     return False
 

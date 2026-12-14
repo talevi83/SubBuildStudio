@@ -68,7 +68,7 @@ export const JumpToRow: React.FC<JumpToRowProps> = ({ filteredSegments, scrollTo
         title={t('table.jumpTitle')}
         aria-label={t('table.jumpTitle')}
         data-testid="jump-to-row-input"
-        className="w-24 bg-surface/80 border border-line rounded-md px-2 py-0.5 text-[11px] font-mono text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
+        className="w-28 bg-surface/80 border border-line rounded-md px-2 py-0.5 text-[11px] font-mono text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
       />
       <button
         type="button"

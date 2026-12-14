@@ -68,7 +68,8 @@ def test_split_dual_speaker_segment_handles_no_period_sentence():
     seg = {
         "index": 300,
         "start_time": 2313.41,
-        "end_time": 2315.31,
+        # Long enough that the short "לא." turn still gets the minimum subtitle duration
+        "end_time": 2316.61,
         "original_text": "No. Perhaps when you return?",
         "translated_text": "- לא.\n- אולי שתחזור?",
         "segment_type": "DIALOGUE",

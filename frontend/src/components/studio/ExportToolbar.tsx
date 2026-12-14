@@ -149,7 +149,7 @@ export const ExportToolbar: React.FC = () => {
   };
 
   return (
-    <div className="bg-surface border-t border-line p-3 px-4 flex flex-wrap items-center justify-between gap-3">
+    <div className="bg-surface border-t border-line p-2 px-4 flex flex-wrap items-center justify-between gap-2">
       {/* Translation controls */}
       <div className="flex items-center gap-2 flex-wrap">
         <Languages className="w-4 h-4 text-indigo-400" />
@@ -173,7 +173,7 @@ export const ExportToolbar: React.FC = () => {
           onClick={() => void translateAll()}
           disabled={busy || !hasSegments || !canTranslate}
           title={canTranslate ? t('toolbar.translateTitle') : t('toolbar.needsKey')}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
         >
           <Languages className="w-3.5 h-3.5" />
           {hasTranslation ? t('toolbar.retranslateAll') : t('toolbar.translate')}
@@ -184,7 +184,7 @@ export const ExportToolbar: React.FC = () => {
             disabled={busy || savingMemory}
             title={t('memory.saveProjectTitle')}
             data-testid="save-to-memory"
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
           >
             {savingMemory ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookmarkPlus className="w-3.5 h-3.5 text-emerald-400" />}
             {t('memory.saveProject')}
@@ -195,7 +195,7 @@ export const ExportToolbar: React.FC = () => {
           disabled={busy || !hasSegments || !canTranslate}
           title={canTranslate ? t('languageCopies.buttonTitle') : t('toolbar.needsKey')}
           data-testid="open-language-copies"
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
         >
           <Languages className="w-3.5 h-3.5 text-indigo-400" />
           {t('languageCopies.button')}
@@ -205,7 +205,7 @@ export const ExportToolbar: React.FC = () => {
           disabled={busy || !hasSegments}
           title={t('glossary.openTitle')}
           data-testid="open-glossary"
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
         >
           <Users className="w-3.5 h-3.5 text-zinc-400" />
           {t('glossary.open')}
@@ -343,7 +343,7 @@ export const ExportToolbar: React.FC = () => {
             onClick={() => void downloadFile(api.getExportUrl(activeJob.id, 'srt', true, applyRtlExport))}
             disabled={!hasSegments}
             data-testid="export-translated-srt"
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-40 text-white rounded-lg text-xs font-semibold shadow-md shadow-indigo-600/20 transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-40 text-white rounded-lg text-xs font-semibold shadow-md shadow-indigo-600/20 transition-all cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             {t('toolbar.translatedSrt')}
@@ -355,7 +355,7 @@ export const ExportToolbar: React.FC = () => {
             disabled={!hasSegments}
             title={t('toolbar.bilingualSrtTitle')}
             data-testid="export-bilingual-srt"
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
           >
             <Languages className="w-3.5 h-3.5 text-indigo-300" />
             {t('toolbar.bilingualSrt')}
@@ -367,7 +367,7 @@ export const ExportToolbar: React.FC = () => {
             disabled={!hasSegments || saving || !!activeJob.is_upload}
             title={activeJob.is_upload ? t('toolbar.saveNextToVideoUploaded') : t('toolbar.saveNextToVideoTitle')}
             data-testid="save-next-to-video"
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600/15 hover:bg-indigo-600/25 disabled:opacity-40 text-indigo-200 border border-indigo-500/40 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+            className="flex items-center gap-1.5 px-2.5 py-1 bg-indigo-600/15 hover:bg-indigo-600/25 disabled:opacity-40 text-indigo-200 border border-indigo-500/40 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
           >
             {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FolderDown className="w-3.5 h-3.5" />}
             {t('toolbar.saveNextToVideo')}
@@ -378,7 +378,7 @@ export const ExportToolbar: React.FC = () => {
           disabled={!hasSegments || busy}
           title={t('creator.buttonTitle')}
           data-testid="open-creator-pack"
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed"
+          className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed"
         >
           <Sparkles className="w-3.5 h-3.5 text-amber-400" />
           {t('creator.button')}
@@ -388,7 +388,7 @@ export const ExportToolbar: React.FC = () => {
           disabled={!hasSegments || busy}
           title={t('embed.buttonTitle')}
           data-testid="open-embed"
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed"
+          className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed"
         >
           <Film className="w-3.5 h-3.5 text-indigo-300" />
           {t('embed.button')}
@@ -408,7 +408,7 @@ export const ExportToolbar: React.FC = () => {
           onClick={() => void downloadFile(api.getExportUrl(activeJob.id, 'srt', false, isRtlSource ? applyRtlExport : false))}
           disabled={!hasSegments}
           data-testid="export-original-srt"
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
         >
           <FileText className="w-3.5 h-3.5 text-zinc-400" />
           {t('toolbar.originalSrt')}
@@ -417,7 +417,7 @@ export const ExportToolbar: React.FC = () => {
           onClick={() => void downloadFile(api.getExportUrl(activeJob.id, 'vtt', hasTranslation, isRtl && applyRtlExport))}
           disabled={!hasSegments}
           data-testid="export-vtt"
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
         >
           <FileText className="w-3.5 h-3.5 text-zinc-400" />
           {t('toolbar.webvtt')}
@@ -429,7 +429,7 @@ export const ExportToolbar: React.FC = () => {
             onClick={() => setMoreExportsOpen((o) => !o)}
             data-testid="more-exports-toggle"
             aria-expanded={moreExportsOpen}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-indigo-300" />
             <span>{t('toolbar.moreFormats')}</span>
@@ -518,7 +518,7 @@ export const ExportToolbar: React.FC = () => {
           onClick={() => downloadFile(api.getJobLogUrl(activeJob.id))}
           title={t('toolbar.jobLogTitle')}
           data-testid="job-log"
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
         >
           <ScrollText className="w-3.5 h-3.5 text-zinc-400" />
           {t('toolbar.jobLog')}

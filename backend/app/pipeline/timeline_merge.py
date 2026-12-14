@@ -64,6 +64,7 @@ def classify_comms(segments: List[Dict[str, Any]]) -> int:
 # ---------------------------------------------------------------------------
 
 _MIN_STANDALONE_ONSCREEN = 3.0  # shortest on-screen caption worth showing on its own
+_MAX_ONSCREEN_DURATION = 10.0   # cap abnormal stretched ON_SCREEN overlays (e.g. credits/frozen frames)
 
 
 def _overlap(a: Dict[str, Any], b: Dict[str, Any]) -> float:
@@ -120,7 +121,9 @@ def merge_timeline(
         if not text:
             continue
         caption.setdefault("segment_type", SegmentType.ON_SCREEN.value)
-        caption["end_time"] = max(float(caption["end_time"]), round(float(caption["start_time"]) + _MIN_STANDALONE_ONSCREEN, 3))
+        start_t = float(caption["start_time"])
+        max_end = round(start_t + _MAX_ONSCREEN_DURATION, 3)
+        caption["end_time"] = min(max_end, max(float(caption["end_time"]), round(start_t + _MIN_STANDALONE_ONSCREEN, 3)))
         # Ensure consecutive ON_SCREEN captions don't collide with each other at the top
         if onscreen_clean:
             prev = onscreen_clean[-1]

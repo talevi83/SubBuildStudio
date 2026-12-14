@@ -113,8 +113,17 @@ _GENERIC_ROLE_WORDS = frozenset({
     "announcer", "reporter", "narrator", "soldier", "soldiers", "cop", "cops",
     "agent", "customer", "caller", "operator", "news anchor", "anchor",
     "pilot", "dispatch", "dispatcher", "computer", "system", "radio", "tv",
+    "robot", "robots", "gunner", "host", "mercenary", "grandson", "grandfather",
+    "grandmother", "female reporter", "female tech", "man on pa",
+    "chief of staff", "site foreman", "air force operator",
     "male voice", "female voice", "young man", "young woman", "old man", "old woman",
 })
+_NUMBERED_GENERIC_ROLE_RE = re.compile(
+    r"^(?:agent|soldier|officer|guard|pilot|operator|gunner|driver|man|woman|voice|cop|"
+    r"tech|reporter|speaker|mercenary|air\s+force\s+operator)\s*#?\d+$",
+    re.IGNORECASE,
+)
+_PA_GENERIC_RE = re.compile(r"^.{1,30}\s+on\s+pa$", re.IGNORECASE)
 
 _WORD_TOKEN_RE = re.compile(r"[a-z0-9\u0590-\u05FF]+")
 
@@ -272,7 +281,12 @@ def infer_gender_from_sdh_name(name: str) -> str:
 
 def is_glossary_worthy_speaker(name: str) -> bool:
     """Return True when an SDH speaker looks like a named character rather than an anonymous role."""
-    clean = re.sub(r"\s+#?\d+\s*$", "", (name or "").strip()).lower()
+    raw = (name or "").strip()
+    if not raw:
+        return False
+    if _NUMBERED_GENERIC_ROLE_RE.match(raw) or _PA_GENERIC_RE.match(raw):
+        return False
+    clean = re.sub(r"\s+#?\d+\s*$", "", raw).lower()
     if not clean:
         return False
     if clean in _GENERIC_ROLE_WORDS:
@@ -504,17 +518,58 @@ def _seg_set(seg: Any, field: str, value: Any) -> None:
         setattr(seg, field, value)
 
 
+_VOCATIVE_TITLE_WORDS = frozenset({
+    "mr", "mrs", "ms", "dr", "sgt", "lt", "capt", "col", "gen", "prof",
+    "sir", "lady", "site", "old", "young", "male", "female",
+})
+
+
+def _is_dual_speaker_cue(text: str) -> bool:
+    """Return True when a cue contains two or more `- ` dialogue turns."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    return sum(1 for ln in lines if _LEADING_TURN_DASH_RE.match(ln)) >= 2
+
+
+def _ends_complete_or_interrupted(text: str) -> bool:
+    """Return True when a cue ends a complete or interrupted sentence rather than running mid-clause."""
+    cleaned = (text or "").rstrip().rstrip("\"'”’»)] ")
+    if not cleaned:
+        return True
+    return cleaned[-1] in ".!?…-–—"
+
+
+def _starts_with_vocative_of(cur_text: str, speaker_name: str) -> bool:
+    """Return True when `cur_text` opens by addressing `speaker_name` directly (vocative)."""
+    if not speaker_name or not cur_text:
+        return False
+    lead = cur_text.lstrip(" \t\"'“‘«([")
+    if not lead:
+        return False
+    candidates = [speaker_name.strip()]
+    for word in speaker_name.split():
+        clean_w = word.strip(".,!?:;'\"")
+        if len(clean_w) >= 3 and clean_w.lower() not in _VOCATIVE_TITLE_WORDS:
+            candidates.append(clean_w)
+    for cand in candidates:
+        if not cand:
+            continue
+        if re.match(rf"^{re.escape(cand)}\s*[,:!?]", lead, re.IGNORECASE):
+            return True
+    return False
+
+
 def map_sdh_speakers_to_segments(
     segments: Sequence[Any],
     sdh_timeline: Sequence[Dict[str, Any]],
     *,
     propagate_continuation: bool = True,
     max_continuation_gap: float = 2.0,
+    max_continuation_hops: int = 2,
     strip_inline_labels: bool = False,
 ) -> int:
     """
     Map `SPEAKER_XX` labels from `sdh_timeline` onto dialogue segments using overlap + text scoring,
-    followed by conservative continuation propagation onto unmarked adjacent lines.
+    followed by conservative continuation propagation onto unmarked mid-sentence continuations.
     """
     if not segments or not sdh_timeline:
         return 0
@@ -528,12 +583,20 @@ def map_sdh_speakers_to_segments(
         dialogue.append(seg)
 
     dialogue.sort(key=lambda s: (float(_seg_get(s, "start_time", 0.0)), int(_seg_get(s, "index", 0))))
+    sid_to_name: Dict[str, str] = {
+        str(e["speaker"]): str(e.get("speaker_name") or "")
+        for e in sdh_timeline
+        if e.get("speaker")
+    }
+    hops: Dict[int, int] = {}
     mapped = 0
 
-    for seg in dialogue:
+    for i, seg in enumerate(dialogue):
         start = float(_seg_get(seg, "start_time", 0.0))
         end = float(_seg_get(seg, "end_time", start))
         seg_text = str(_seg_get(seg, "original_text", "") or "")
+        if _is_dual_speaker_cue(seg_text):
+            continue
 
         best_sp: Optional[str] = None
         best_score = 0.0
@@ -561,6 +624,7 @@ def map_sdh_speakers_to_segments(
 
         if best_sp is not None:
             _seg_set(seg, "speaker", best_sp)
+            hops[i] = 0
             if strip_inline_labels and seg_text:
                 extracted = extract_sdh_speaker_turns_from_block(seg_text, start, end)
                 if len(extracted) == 1 and extracted[0].clean_text:
@@ -572,22 +636,32 @@ def map_sdh_speakers_to_segments(
             cur = dialogue[i]
             if _seg_get(cur, "speaker"):
                 continue
+            prev_hops = hops.get(i - 1)
+            if prev_hops is None or prev_hops >= max_continuation_hops:
+                continue
             prev = dialogue[i - 1]
             prev_sp = _seg_get(prev, "speaker")
             if not prev_sp:
                 continue
             cur_text = str(_seg_get(cur, "original_text", "") or "").strip()
-            if _LEADING_TURN_DASH_RE.match(cur_text):
-                continue
             prev_text = str(_seg_get(prev, "original_text", "") or "").strip()
+            if not prev_text or not cur_text:
+                continue
+            if _is_dual_speaker_cue(prev_text) or _is_dual_speaker_cue(cur_text) or _LEADING_TURN_DASH_RE.match(cur_text):
+                continue
+            if _ends_complete_or_interrupted(prev_text):
+                continue
             gap = float(_seg_get(cur, "start_time", 0.0)) - float(_seg_get(prev, "end_time", 0.0))
             if gap < -0.5:
                 continue
-            incomplete_prev = bool(prev_text) and prev_text[-1] not in ".!?…"
-            not_question_or_excl = bool(prev_text) and prev_text[-1] not in "?!"
-            if (incomplete_prev and gap <= 3.5) or (not_question_or_excl and gap <= max_continuation_gap):
-                _seg_set(cur, "speaker", prev_sp)
-                mapped += 1
+            allowed_gap = 3.0 if cur_text[0].islower() else max_continuation_gap
+            if gap > allowed_gap:
+                continue
+            if _starts_with_vocative_of(cur_text, sid_to_name.get(str(prev_sp), "")):
+                continue
+            _seg_set(cur, "speaker", prev_sp)
+            hops[i] = prev_hops + 1
+            mapped += 1
 
     return mapped
 

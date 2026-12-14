@@ -22,6 +22,7 @@ from app.core.provider_catalog import (
 )
 from app.core.provider_keys import (
     OLLAMA_LOCAL_DEFAULT_URL,
+    OPENROUTER_DEFAULT_URL,
     PROVIDERS,
     ProviderName,
     ResolvedProviderKey,
@@ -43,6 +44,7 @@ _PROVIDER_DISPLAY_NAMES: Dict[str, str] = {
     "google": "Google Gemini",
     "openai": "OpenAI",
     "anthropic": "Anthropic",
+    "openrouter": "OpenRouter",
     "ollama": "Ollama",
 }
 
@@ -138,6 +140,102 @@ def get_live_providers() -> set[str]:
         for (prov, _kid), entry in _cache.items()
         if entry and entry.get("error") is None
     }
+
+
+def _norm_model_id(model_id: str) -> str:
+    return (model_id or "").replace("models/", "").strip().lower()
+
+
+def _is_non_local_url(url: Optional[str]) -> bool:
+    raw = (url or "").strip().lower()
+    if not raw:
+        return False
+    return not any(h in raw for h in ("localhost", "127.0.0.1", "[::1]", "host.docker.internal"))
+
+
+def ollama_key_has_model(key_id: str, model_id: str) -> bool:
+    """Return True if cached discovery for ``('ollama', key_id)`` contains ``model_id``."""
+    clean = _norm_model_id(model_id)
+    if not clean or not key_id:
+        return False
+    entry = _cache.get(("ollama", key_id))
+    if not entry or entry.get("error") is not None:
+        return False
+    return any(_norm_model_id(mid) == clean for mid, _ in (entry.get("models") or []))
+
+
+def lookup_provider_for_model(model_id: str) -> Optional[ProviderName]:
+    """Infer provider from live cached discovery entries without performing network calls."""
+    clean = _norm_model_id(model_id)
+    if not clean:
+        return None
+    for (prov, _kid), entry in list(_cache.items()):
+        if not entry or entry.get("error") is not None:
+            continue
+        for mid, _ in entry.get("models") or []:
+            if _norm_model_id(mid) == clean:
+                return prov  # type: ignore[return-value]
+    return None
+
+
+def lookup_ollama_key_id_for_model(model_id: str) -> Optional[str]:
+    """Find the best cached Ollama key_id for ``model_id``, preferring Cloud endpoints when matched."""
+    clean = _norm_model_id(model_id)
+    if not clean:
+        return None
+    matches: List[Tuple[str, bool]] = []
+    for (prov, kid), entry in list(_cache.items()):
+        if prov != "ollama" or not entry or entry.get("error") is not None:
+            continue
+        for mid, meta in entry.get("models") or []:
+            if _norm_model_id(mid) == clean:
+                base_url = meta.get("base_url") if isinstance(meta, dict) else None
+                matches.append((kid, _is_non_local_url(base_url)))
+                break
+    if not matches:
+        return None
+    for kid, is_cloud in matches:
+        if is_cloud:
+            return kid
+    return matches[0][0]
+
+
+def lookup_ollama_base_url_for_model(model_id: str) -> Optional[str]:
+    """Return cached base_url for ``model_id`` under Ollama, preferring non-local Cloud endpoints."""
+    clean = _norm_model_id(model_id)
+    if not clean:
+        return None
+    matches: List[Tuple[str, bool]] = []
+    for (prov, _kid), entry in list(_cache.items()):
+        if prov != "ollama" or not entry or entry.get("error") is not None:
+            continue
+        for mid, meta in entry.get("models") or []:
+            if _norm_model_id(mid) == clean:
+                base_url = meta.get("base_url") if isinstance(meta, dict) else None
+                if base_url:
+                    matches.append((str(base_url), _is_non_local_url(base_url)))
+                break
+    for url, is_cloud in matches:
+        if is_cloud:
+            return url
+    return matches[0][0] if matches else None
+
+
+def lookup_cached_model_pricing(provider: str, model_id: str) -> Optional[Tuple[float, float]]:
+    """Return cached ``(input_per_m, output_per_m)`` USD rates for ``(provider, model_id)`` if available."""
+    clean = _norm_model_id(model_id)
+    if not clean or not provider:
+        return None
+    for (prov, _kid), entry in list(_cache.items()):
+        if prov != provider or not entry or entry.get("error") is not None:
+            continue
+        for mid, meta in entry.get("models") or []:
+            if _norm_model_id(mid) == clean and isinstance(meta, dict):
+                in_p = meta.get("input_per_m")
+                out_p = meta.get("output_per_m")
+                if isinstance(in_p, (int, float)) and isinstance(out_p, (int, float)):
+                    return float(in_p), float(out_p)
+    return None
 
 
 def _fetch_google_models_sync(api_key: str) -> List[Tuple[str, Dict[str, Any]]]:
@@ -283,6 +381,59 @@ async def _fetch_ollama_models(
     ]
 
 
+async def _fetch_openrouter_models(
+    api_key: str,
+    base_url: Optional[str],
+) -> List[Tuple[str, Dict[str, Any]]]:
+    root = (base_url or OPENROUTER_DEFAULT_URL).rstrip("/")
+    headers = {"Authorization": f"Bearer {api_key}"}
+    async with httpx.AsyncClient(timeout=_FETCH_TIMEOUT_SECONDS * 2) as client:
+        auth_resp = await client.get(f"{root}/auth/key", headers=headers)
+        if auth_resp.status_code >= 400:
+            raise RuntimeError(f"OpenRouter HTTP {auth_resp.status_code}")
+        resp = await client.get(f"{root}/models", headers=headers)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"OpenRouter HTTP {resp.status_code}")
+        data = resp.json()
+
+    out: List[Tuple[str, Dict[str, Any]]] = []
+    for item in data.get("data") or []:
+        if not isinstance(item, dict):
+            continue
+        mid = str(item.get("id") or "").strip()
+        if not mid or not is_chat_candidate("openrouter", mid):
+            continue
+        arch = item.get("architecture") if isinstance(item.get("architecture"), dict) else {}
+        out_mods = [str(m).lower() for m in (arch.get("output_modalities") or []) if m]
+        if out_mods and "text" not in out_mods:
+            continue
+        in_mods = [str(m).lower() for m in (arch.get("input_modalities") or []) if m]
+        caps = ["completion"] + (["vision"] if "image" in in_mods else [])
+        pricing = item.get("pricing") if isinstance(item.get("pricing"), dict) else {}
+        in_per_m: Optional[float] = None
+        out_per_m: Optional[float] = None
+        try:
+            prompt_p = float(pricing.get("prompt"))
+            comp_p = float(pricing.get("completion"))
+            if prompt_p >= 0 and comp_p >= 0:
+                in_per_m = round(prompt_p * 1_000_000, 4)
+                out_per_m = round(comp_p * 1_000_000, 4)
+        except (TypeError, ValueError):
+            pass
+        out.append((
+            mid,
+            {
+                "label": str(item.get("name") or mid).strip(),
+                "capabilities": caps,
+                "input_per_m": in_per_m,
+                "output_per_m": out_per_m,
+                "context_length": item.get("context_length"),
+                "base_url": root,
+            },
+        ))
+    return out
+
+
 async def discover_for_key(
     key: ResolvedProviderKey,
     *,
@@ -305,6 +456,8 @@ async def discover_for_key(
             models = await _fetch_openai_models(key.api_key, key.base_url)
         elif key.provider == "anthropic":
             models = await _fetch_anthropic_models(key.api_key, key.base_url)
+        elif key.provider == "openrouter":
+            models = await _fetch_openrouter_models(key.api_key, key.base_url)
         elif key.provider == "ollama":
             models = await _fetch_ollama_models(
                 key.api_key,
@@ -468,14 +621,23 @@ def get_merged_catalog(
                     {
                         "available": True,
                         "key_ids": [],
+                        "label": meta.get("label"),
                         "capabilities": meta.get("capabilities"),
                         "details": meta.get("details"),
+                        "input_per_m": meta.get("input_per_m"),
+                        "output_per_m": meta.get("output_per_m"),
                         "base_url": meta.get("base_url") or k.base_url,
                     },
                 )
                 bucket["available"] = True
                 if k.id not in bucket["key_ids"]:
                     bucket["key_ids"].append(k.id)
+                if meta.get("label") and not bucket.get("label"):
+                    bucket["label"] = meta.get("label")
+                if meta.get("input_per_m") is not None and bucket.get("input_per_m") is None:
+                    bucket["input_per_m"] = meta.get("input_per_m")
+                if meta.get("output_per_m") is not None and bucket.get("output_per_m") is None:
+                    bucket["output_per_m"] = meta.get("output_per_m")
                 if meta.get("capabilities") and not bucket.get("capabilities"):
                     bucket["capabilities"] = meta.get("capabilities")
                 if meta.get("details") and not bucket.get("details"):
@@ -491,8 +653,11 @@ def get_merged_catalog(
             merged.setdefault((prov, mid), {
                 "available": False,
                 "key_ids": [],
+                "label": None,
                 "capabilities": None,
                 "details": None,
+                "input_per_m": None,
+                "output_per_m": None,
                 "base_url": OLLAMA_LOCAL_DEFAULT_URL if prov == "ollama" else None,
             })
 
@@ -505,6 +670,9 @@ def get_merged_catalog(
             base_url=meta.get("base_url"),
             capabilities=meta.get("capabilities"),
             details=meta.get("details"),
+            display_label=meta.get("label"),
+            input_per_m=meta.get("input_per_m"),
+            output_per_m=meta.get("output_per_m"),
         )
         for (prov, mid), meta in merged.items()
     ]

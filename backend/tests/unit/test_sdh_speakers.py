@@ -282,3 +282,66 @@ async def test_audio_refine_translate_pipeline_sdh_glossary_and_context(monkeypa
         "Sarah" in (sp or "") and ("ג'ון" in (addr or "") or "John" in (addr or ""))
         for _, _, sp, addr in captured["translated_inputs"]
     )
+
+
+def test_map_sdh_speakers_blocks_complete_sentence_dual_cue_vocative_and_runaway_carry():
+    turns = [
+        SdhSpeakerTurn(10.0, 12.0, "Site Foreman", "SITE FOREMAN", "Corporate was adamant."),
+        SdhSpeakerTurn(40.0, 42.0, "Grandfather", "GRANDFATHER", "The movies nowadays, that's the trouble."),
+        SdhSpeakerTurn(60.0, 62.0, "Darcy", "DARCY", "This ore you've got us digging for"),
+    ]
+    speakers, timeline = build_sdh_speaker_registry(turns)
+
+    # 1. Site Foreman ends with '.' / '."' / '...' / '--' -> must NOT bleed onto Darcy ("I'm shutting us down.")
+    # 2. Grandfather complete sentence -> must NOT bleed onto Grandson reply
+    # 3. Dual-speaker '- ...' cue -> must never receive a single speaker or carry forward
+    # 4. Mid-sentence unpunctuated split DOES carry forward up to max_continuation_hops=2, then stops
+    # 5. Direct vocative of previous speaker ("Darcy, I think...") blocks carry-forward
+    segments = [
+        # Site Foreman + Darcy scene
+        {"index": 1, "start_time": 10.0, "end_time": 12.0, "original_text": "Corporate was adamant.", "segment_type": "DIALOGUE"},
+        {"index": 2, "start_time": 12.2, "end_time": 13.5, "original_text": "No stopping operations.", "segment_type": "DIALOGUE"},
+        {"index": 3, "start_time": 14.0, "end_time": 16.0, "original_text": "We are geologists first.", "segment_type": "DIALOGUE"},
+        {"index": 4, "start_time": 16.2, "end_time": 18.0, "original_text": "we are shutting down.\nI'm shutting us down.", "segment_type": "DIALOGUE"},
+        # Quoted sentence ending with '."' / '...' / '--'
+        {"index": 5, "start_time": 40.0, "end_time": 42.0, "original_text": 'The movies nowadays, that\'s the trouble."', "segment_type": "DIALOGUE"},
+        {"index": 6, "start_time": 42.3, "end_time": 44.0, "original_text": "Sequels and remakes, bunch of crap.", "segment_type": "DIALOGUE"},
+        # Dual-speaker cue overlapping a turn boundary must NOT get a single speaker
+        {"index": 7, "start_time": 60.0, "end_time": 61.8, "original_text": "- Vaguely.\n- We were wrong.", "segment_type": "DIALOGUE"},
+        # Mid-sentence continuation chain (no terminal punctuation, <= 2 hops allowed) + vocative break
+        {"index": 8, "start_time": 60.0, "end_time": 62.0, "original_text": "This ore you've got us digging for", "segment_type": "DIALOGUE"},
+        {"index": 9, "start_time": 62.1, "end_time": 63.5, "original_text": "is a lot more dangerous", "segment_type": "DIALOGUE"},
+        {"index": 10, "start_time": 63.6, "end_time": 65.0, "original_text": "than you think", "segment_type": "DIALOGUE"},
+        {"index": 11, "start_time": 65.1, "end_time": 66.5, "original_text": "even now", "segment_type": "DIALOGUE"},  # hop 3 blocked!
+        # Vocative case even within hop limit
+        {"index": 12, "start_time": 80.0, "end_time": 81.5, "original_text": "This ore you've got us digging for", "segment_type": "DIALOGUE"},
+        {"index": 13, "start_time": 81.6, "end_time": 83.5, "original_text": "Darcy, I think you've been out too long.", "segment_type": "DIALOGUE"},
+    ]
+    # Add turn matching #12 cleanly so hop starts at #12 as Darcy
+    turns.append(SdhSpeakerTurn(80.0, 81.5, "Darcy", "DARCY", "This ore you've got us digging for"))
+    speakers, timeline = build_sdh_speaker_registry(turns)
+
+    map_sdh_speakers_to_segments(segments, timeline, max_continuation_hops=2)
+    by_idx = {s["index"]: s.get("speaker") for s in segments}
+    foreman_sid = next(sid for sid, p in speakers.items() if p["character_name"] == "Site Foreman")
+    darcy_sid = next(sid for sid, p in speakers.items() if p["character_name"] == "Darcy")
+    grandpa_sid = next(sid for sid, p in speakers.items() if p["character_name"] == "Grandfather")
+
+    assert by_idx[1] == foreman_sid
+    assert by_idx[2] is None  # '.' blocked carry-forward
+    assert by_idx[3] is None
+    assert by_idx[4] is None
+
+    assert by_idx[5] == grandpa_sid
+    assert by_idx[6] is None  # '."' blocked carry-forward
+
+    assert by_idx[7] is None  # dual-speaker cue skipped
+
+    assert by_idx[8] == darcy_sid
+    assert by_idx[9] == darcy_sid   # hop 1 (mid-sentence)
+    assert by_idx[10] == darcy_sid  # hop 2 (mid-sentence)
+    assert by_idx[11] is None       # hop 3 > max_continuation_hops=2
+
+    assert by_idx[12] == darcy_sid
+    assert by_idx[13] is None       # vocative 'Darcy,' blocked carry-forward
+
