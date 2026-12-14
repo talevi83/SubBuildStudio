@@ -100,6 +100,53 @@ class TranscribeStage(PipelineStage):
                 active_provider = "whisperx"
             ctx.effective_transcription_provider = active_provider
 
+        # Fast-path for Dual-Source Gap Supplement: when aligned subtitles already cover the film
+        # except for an uncovered gap, decode ONLY the uncovered spans rather than the full movie.
+        if (
+            ctx.embedded_dialogue_segments
+            and getattr(ctx, "dual_source_gap_only_supplement", False)
+            and getattr(transcriber, "recover_missed_speech", None) is not None
+        ):
+            if on_progress:
+                await on_progress(10.0, None, None, "Scanning uncovered subtitle gaps with Whisper...", None)
+            existing_as_raw = [
+                RawSegment(
+                    index=i + 1,
+                    start_time=float(seg["start_time"]),
+                    end_time=float(seg["end_time"]),
+                    text=str(seg.get("original_text") or ""),
+                    confidence=float(seg.get("confidence", 1.0)),
+                    words=[],
+                )
+                for i, seg in enumerate(ctx.embedded_dialogue_segments)
+            ]
+            try:
+                recovered_gaps = await transcriber.recover_missed_speech(
+                    ctx.audio_wav_path,
+                    ctx.effective_source_language,
+                    existing_as_raw,
+                    [],
+                    ctx.cancel_flag,
+                )
+            except PipelineCancelled:
+                raise
+            except Exception as e:
+                logger.warning(f"Gap-only Whisper supplement failed: {e}", exc_info=True)
+                recovered_gaps = []
+            ctx.raw_segments = list(recovered_gaps or [])
+            for i, seg in enumerate(ctx.raw_segments, start=1):
+                seg.index = i
+            self._last_transcriber = transcriber
+            if on_progress:
+                await on_progress(
+                    100.0,
+                    None,
+                    0.0,
+                    f"Scanned uncovered gaps: recovered {len(ctx.raw_segments)} segment(s)",
+                    None,
+                )
+            return
+
         start_time = time.time()
         ctx.raw_segments = []
 

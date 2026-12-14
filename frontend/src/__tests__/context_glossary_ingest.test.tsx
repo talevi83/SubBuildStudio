@@ -179,4 +179,146 @@ describe('Transcription Context / Glossary / Names UI', () => {
     expect(useJobStore.getState().pipelineConfig.vocal_isolation_mode).toBe('auto');
     expect(useJobStore.getState().pipelineConfig.vocal_isolation).toBe(false);
   });
+
+  it('hides Dual-Source workflow card when video has no embedded text subtitles and shows it when present', () => {
+    useJobStore.setState({
+      systemInfo: {
+        is_gemini_configured: true,
+        gemini_model: 'gemini-3.8-flash',
+        gemini_models: ['gemini-3.8-flash'],
+        whisper_default_model: 'medium',
+        whisper_models: ['medium'],
+        max_cps_warning: 20,
+        hardware: {
+          cuda_available: false,
+          device_count: 0,
+          cpu_count: 8,
+          recommended_device: 'cpu',
+          recommended_compute_type: 'int8',
+        },
+        dual_source_pivot_enabled: true,
+      },
+    });
+    const viewNoSubs = render(<PipelineConfig />);
+    expect(viewNoSubs.queryByTestId('dual-source-workflow-card')).toBeNull();
+    expect(viewNoSubs.queryByTestId('pipeline-tab-workflow')).toBeNull();
+
+    cleanup();
+    const probeWithSubs: ProbeResponse = {
+      ...sampleProbe,
+      subtitle_streams: [
+        {
+          index: 2,
+          codec_name: 'subrip',
+          language: 'eng',
+          title: 'English',
+          default: true,
+          forced: false,
+          text_based: true,
+        },
+      ],
+    };
+    useJobStore.setState({
+      probeResult: probeWithSubs,
+      batchProbes: [probeWithSubs],
+    });
+    const viewWithSubs = render(<PipelineConfig />);
+    expect(viewWithSubs.getByTestId('dual-source-workflow-card')).toBeTruthy();
+    const toggle = viewWithSubs.getByTestId('dual-source-pivot-toggle') as HTMLButtonElement;
+    fireEvent.click(toggle);
+    expect(useJobStore.getState().pipelineConfig.enable_dual_source_pivot).toBe(true);
+    expect(viewWithSubs.getByTestId('dual-source-fallback-order-select')).toBeTruthy();
+    expect(viewWithSubs.getByTestId('dual-source-smart-asr-toggle')).toBeTruthy();
+    expect(viewWithSubs.getByTestId('dual-source-en-input')).toBeTruthy();
+    expect(viewWithSubs.getByTestId('dual-source-ar-input')).toBeTruthy();
+    expect(viewWithSubs.getByTestId('pipeline-section-tabs')).toBeTruthy();
+  });
+
+  it('hides Whisper, comms, diarization and redundant controls when Subtitles First or Embedded-Only mode is active', () => {
+    const probeWithSubs: ProbeResponse = {
+      ...sampleProbe,
+      subtitle_streams: [
+        {
+          index: 2,
+          codec_name: 'subrip',
+          language: 'eng',
+          title: 'English',
+          default: true,
+          forced: false,
+          text_based: true,
+        },
+      ],
+    };
+    useJobStore.setState((s) => ({
+      probeResult: probeWithSubs,
+      batchProbes: [probeWithSubs],
+      systemInfo: s.systemInfo
+        ? { ...s.systemInfo, dual_source_pivot_enabled: true }
+        : {
+            is_gemini_configured: true,
+            gemini_model: 'gemini-3.8-flash',
+            gemini_models: ['gemini-3.8-flash'],
+            whisper_default_model: 'medium',
+            whisper_models: ['medium'],
+            max_cps_warning: 20,
+            hardware: {
+              cuda_available: false,
+              device_count: 0,
+              cpu_count: 8,
+              recommended_device: 'cpu',
+              recommended_compute_type: 'int8',
+            },
+            dual_source_pivot_enabled: true,
+          },
+    }));
+    useJobStore.getState().updatePipelineConfig({
+      enable_dual_source_pivot: true,
+      use_embedded_subtitles: false,
+      supplement_with_whisper: false,
+    });
+
+    const view = render(<PipelineConfig />);
+    // 1. Subtitles-First hides Whisper, Comms, Acoustic Diarization, duplicate embedded toggle & Transcription tab
+    expect(view.queryByTestId('use-embedded-subtitles-toggle')).toBeNull();
+    expect(view.queryByTestId('whisper-transcription-card')).toBeNull();
+    expect(view.queryByTestId('transcription-provider-select')).toBeNull();
+    expect(view.queryByTestId('smart-audio-toggle')).toBeNull();
+    expect(view.queryByTestId('radio-comms-toggle')).toBeNull();
+    expect(view.queryByTestId('toggle-diarization')).toBeNull();
+    expect(view.queryByTestId('pipeline-tab-transcription')).toBeNull();
+    expect(view.getByTestId('dual-source-embedded-detected')).toBeTruthy();
+    expect(view.getByTestId('detect-onscreen-toggle')).toBeTruthy();
+
+    // 2. Switching to Direct Audio Transcription restores Whisper, Comms, Diarization, embedded toggle & Transcription tab
+    fireEvent.click(view.getByTestId('dual-source-direct-asr-toggle'));
+    expect(useJobStore.getState().pipelineConfig.enable_dual_source_pivot).toBe(false);
+    expect(useJobStore.getState().pipelineConfig.use_embedded_subtitles).toBe(false);
+    expect(view.getByTestId('use-embedded-subtitles-toggle')).toBeTruthy();
+    expect(view.getByTestId('whisper-transcription-card')).toBeTruthy();
+    expect(view.getByTestId('transcription-provider-select')).toBeTruthy();
+    expect(view.getByTestId('radio-comms-toggle')).toBeTruthy();
+    expect(view.getByTestId('toggle-diarization')).toBeTruthy();
+    expect(view.getByTestId('pipeline-tab-transcription')).toBeTruthy();
+
+    // 3. Turning Embedded Subtitles ON (without supplement_with_whisper) hides Whisper & Comms while keeping source card
+    fireEvent.click(view.getByTestId('use-embedded-subtitles-toggle'));
+    expect(useJobStore.getState().pipelineConfig.use_embedded_subtitles).toBe(true);
+    expect(view.getByTestId('embedded-subtitles-source-card')).toBeTruthy();
+    expect(view.queryByTestId('whisper-transcription-card')).toBeNull();
+    expect(view.queryByTestId('radio-comms-toggle')).toBeNull();
+
+    // Enabling Whisper gap-supplement brings Whisper & Comms back
+    fireEvent.click(view.getByTestId('supplement-with-whisper-checkbox'));
+    expect(useJobStore.getState().pipelineConfig.supplement_with_whisper).toBe(true);
+    expect(view.getByTestId('whisper-transcription-card')).toBeTruthy();
+    expect(view.getByTestId('radio-comms-toggle')).toBeTruthy();
+
+    // 4. Returning to Smart Subtitles First hides Whisper, embedded toggle, Comms & Diarization again
+    fireEvent.click(view.getByTestId('dual-source-pivot-toggle'));
+    expect(useJobStore.getState().pipelineConfig.enable_dual_source_pivot).toBe(true);
+    expect(view.queryByTestId('use-embedded-subtitles-toggle')).toBeNull();
+    expect(view.queryByTestId('whisper-transcription-card')).toBeNull();
+    expect(view.queryByTestId('radio-comms-toggle')).toBeNull();
+    expect(view.queryByTestId('toggle-diarization')).toBeNull();
+  });
 });

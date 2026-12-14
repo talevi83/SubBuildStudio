@@ -45,6 +45,7 @@ export const he: Messages = {
     QUEUED: 'בתור',
     PROBING: 'בודק קובץ',
     EXTRACTING_AUDIO: 'מחלץ אודיו',
+    DUAL_SOURCE_SYNC: 'מתאם כתוביות מוטמעות EN + AR',
     VOCAL_ISOLATION: 'מבודד קולות דיבור',
     TRANSCRIBING: 'מתמלל',
     DIARIZING: 'מזהה דוברים',
@@ -315,7 +316,29 @@ export const he: Messages = {
     autoSaveSrtTitle: 'שמור כתוביות אוטומטית ליד כל סרטון בסיום',
     autoSaveSrtDescription:
       'שומר אוטומטית את קובץ ה-.srt (עם תיקון RTL) בתיקייה המקורית של כל סרטון מיד עם סיום העיבוד.',
+    dualSourceTitle: 'סנכרון כתוביות מוטמעות כפול (EN + AR)',
+    dualSourceDescription:
+      'מתאם ערוצי כתוביות מוטמעים באנגלית ובערבית (או RU/PL/ES/FR), משתמש בכתוביות המשניות כעוגן מגדר דקדוקי, מזהה כותרות מסך משניות ומדלג על שלבי Whisper ו-Vision מיותרים.',
+    dualSourceModeTitle: 'זרימת עבודה ומקורות מוטמעים',
+    dualSourceModeSubtitlesFirst: 'כתוביות מוטמעות תחילה (חכם)',
+    dualSourceModeDirectAsr: 'תמלול אודיו ישיר',
+    dualSourceModeDescSubtitles:
+      'משתמש בערוצי הכתוביות המוטמעים בקובץ (EN + AR או RU/PL/ES/FR לעוגן מגדר), מדלג על חילוץ אודיו מיותר ומריץ WhisperX רק אם יש פערים.',
+    dualSourceModeDescAsr: 'מתמלל את הדיבור ישירות מהשמע באמצעות WhisperX / Faster-Whisper.',
+    dualSourceFallbackOrderLabel: 'סדר עדיפויות לשפות עוגן / משניות',
+    dualSourceSmartAsrFallbackTitle: 'גיבוי ASR חכם (הרץ Whisper רק אם כיסוי הכתוביות חלקי או שיש פערים)',
+    dualSourceSmartAsrFallbackDesc:
+      'מחלץ אודיו רק בעת הצורך ומשלים רק קטעים שנותרו ללא כיסוי כתוביות.',
+    dualSourceEnLabel: 'קובץ .en.srt מקומי (אופציונלי)',
+    dualSourceArLabel: 'קובץ .ar.srt מקומי (אופציונלי)',
+    dualSourceClear: 'נקה',
+    dualSourceLoaded: 'נטען',
+    dualSourceEmbeddedPriorityNote:
+      'נמצאו כתוביות מוטמעות בקובץ ({name}) — ישמשו מקומית בעדיפות ראשונה, ו-Whisper ישמש רק כגיבוי להשלמת חוסרים.',
+    whisperFallbackModeNote:
+      'במצב "כתוביות מוטמעות תחילה (חכם)", הגדרות Whisper והאודיו שלהלן מופעלות אוטומטית רק כגיבוי (Fallback) אם הכתוביות המוטמעות חסרות או דורשות השלמת פערים.',
     sectionAll: 'הכל',
+    sectionWorkflow: 'זרימת עבודה ומקורות',
     sectionTranscription: 'תמלול ואודיו',
     sectionTranslation: 'תרגום ועלויות',
     launch: 'התחל עיבוד',
@@ -359,6 +382,7 @@ export const he: Messages = {
   stages: {
     PROBING: 'בדיקת ערוצים',
     EXTRACTING_AUDIO: 'חילוץ אודיו',
+    DUAL_SOURCE_SYNC: 'מקור כפול (EN+AR)',
     VOCAL_ISOLATION: 'מיפוי ובידוד דיאלוג',
     TRANSCRIBING: 'תמלול (Whisper)',
     DIARIZING: 'זיהוי דוברים',
