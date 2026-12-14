@@ -865,4 +865,74 @@ describe('Multi-Provider AI Settings & Key Vault UI', () => {
       key_id: 'key_ollama_cloud',
     });
   });
+
+  it('lets the user choose a Cost-Saver local Ollama model with GPU fit stars and heavy-VRAM hint', async () => {
+    vi.spyOn(api, 'getOllamaStatus').mockResolvedValue({
+      installed: true,
+      running: true,
+      models: ['qwen2.5:7b', 'qwen3.8:27b'],
+      model_details: [
+        {
+          name: 'qwen2.5:7b',
+          size_gb: 4.7,
+          param_billions: 7.6,
+          estimated_vram_gb: 6.0,
+          fit: 'optimal',
+          recommended: true,
+        },
+        {
+          name: 'qwen3.8:27b',
+          size_gb: 16.8,
+          param_billions: 27,
+          estimated_vram_gb: 19.9,
+          fit: 'heavy',
+          recommended: false,
+        },
+      ],
+      auto_model: 'qwen2.5:7b',
+      selected_model: 'qwen2.5:7b',
+      recommended_model: 'qwen2.5:7b',
+      gpu_name: 'NVIDIA GeForce RTX 3070',
+      vram_total_mb: 8192,
+      vram_total_gb: 8.0,
+      cuda_available: true,
+      download_url: 'https://ollama.com/download',
+      installing: false,
+      step: null,
+      error: null,
+    });
+    vi.spyOn(api, 'estimateCost').mockResolvedValue({
+      duration_seconds: 2700,
+      segments: 630,
+      stages: {},
+      total_cost_usd: 0.06,
+    });
+    vi.spyOn(api, 'checkModels').mockResolvedValue({ results: {}, steps: {} });
+
+    const saveSpy = vi.spyOn(api, 'saveSettings').mockImplementation(async (s) => ({
+      settings: s,
+      catalog: sampleCatalog,
+      providers: sampleProviders,
+      keys: sampleKeys,
+      pricing_checked: '2026-10',
+      pricing_source: 'https://ai.google.dev/gemini-api/docs/pricing',
+    }));
+
+    const view = render(<SettingsScreen />);
+    const select = await view.findByTestId('cost-saver-model-select') as HTMLSelectElement;
+    const optionTexts = Array.from(select.options).map((o) => o.textContent || '');
+    expect(optionTexts.some((txt) => txt.includes('★ qwen2.5:7b (4.7 GB)'))).toBe(true);
+    expect(optionTexts.some((txt) => txt.includes('qwen3.8:27b (16.8 GB)') && !txt.includes('★'))).toBe(true);
+    expect(view.getByTestId('cost-saver-gpu-legend').textContent).toContain('NVIDIA GeForce RTX 3070');
+    expect(view.queryByTestId('cost-saver-model-warning')).toBeNull();
+
+    // Selecting heavy 27b shows VRAM warning and persists cost_saver_model on Save
+    fireEvent.change(select, { target: { value: 'qwen3.8:27b' } });
+    expect(view.getByTestId('cost-saver-model-warning').textContent).toContain('qwen3.8:27b');
+
+    const saveBtn = view.container.querySelector('button svg.lucide-save')?.closest('button') as HTMLButtonElement;
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+    expect(saveSpy.mock.calls[0][0].cost_saver_model).toBe('qwen3.8:27b');
+  });
 });

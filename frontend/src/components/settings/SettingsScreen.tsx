@@ -8,7 +8,7 @@ import type { MessageKey } from '../../i18n';
 import { useCostEstimate } from '../../hooks/useCostEstimate';
 import { thinkingLabel, modelLabel, providerDisplayName } from './labels';
 import type {
-  AIProvider, AppSettings, CatalogModel, GeminiCallSettings, HardwareInfo, MediaResolution, ModelCheckResponse, ModelCheckResult, OllamaStatus, PipelineTask, ProviderKeyRecord, ProviderSummary, ThinkingLevel, UpdateApplyResponse, UpdateStatus,
+  AIProvider, AppSettings, CatalogModel, GeminiCallSettings, HardwareInfo, MediaResolution, ModelCheckResponse, ModelCheckResult, OllamaLocalModelInfo, OllamaStatus, PipelineTask, ProviderKeyRecord, ProviderSummary, ThinkingLevel, UpdateApplyResponse, UpdateStatus,
 } from '../../types';
 import { api } from '../../services/api';
 import { StorageSection } from './StorageSection';
@@ -1074,6 +1074,28 @@ export const SettingsScreen: React.FC = () => {
   const maxLocalBillions = maxLocalBillionsForHardware(hw);
   const vramGb = hw?.vram_total_mb ? Math.round(hw.vram_total_mb / 1024) : 0;
 
+  const localModelOptions: OllamaLocalModelInfo[] = useMemo(() => {
+    if (ollamaStatus?.model_details && ollamaStatus.model_details.length > 0) {
+      return ollamaStatus.model_details;
+    }
+    return (ollamaStatus?.models || []).map((name) => ({
+      name,
+      fit: 'optimal' as const,
+      recommended: false,
+    }));
+  }, [ollamaStatus]);
+
+  const effectiveAutoModel = ollamaStatus?.auto_model || ollamaStatus?.selected_model || null;
+  const effectiveLocalModel = draft?.cost_saver_model || ollamaStatus?.selected_model || null;
+  const effectiveGpuName = ollamaStatus?.gpu_name ?? hw?.gpu_name ?? null;
+  const effectiveVramGb = ollamaStatus?.vram_total_gb ?? (vramGb > 0 ? vramGb : null);
+  const effectiveHasGpu = ollamaStatus?.cuda_available !== undefined ? ollamaStatus.cuda_available : !!hw?.cuda_available;
+  const selectedLocalInfo = useMemo(() => {
+    const chosen = (draft?.cost_saver_model || '').trim();
+    if (!chosen) return null;
+    return localModelOptions.find((m) => m.name === chosen) || null;
+  }, [draft?.cost_saver_model, localModelOptions]);
+
   const autoRecommendBestValue = () => {
     if (!draft) return;
     const nextCalls: Partial<Record<Step, GeminiCallSettings>> = {};
@@ -1141,6 +1163,7 @@ export const SettingsScreen: React.FC = () => {
     if (ok) {
       setJustSaved(true);
       setTimeout(() => setJustSaved(false), 2000);
+      api.getOllamaStatus().then(setOllamaStatus).catch(() => {});
       runCheck(draft); // confirm right away that the saved models actually work with this key
     }
   };
@@ -1450,11 +1473,11 @@ export const SettingsScreen: React.FC = () => {
           <div className="space-y-2.5 text-[11px]" data-testid="ollama-setup-panel">
             <div className="flex flex-wrap items-center justify-between gap-2 bg-sunken border border-line rounded-lg p-2.5">
               <div className="flex items-center gap-2 min-w-0">
-                {ollamaStatus?.running && ollamaStatus?.selected_model ? (
+                {ollamaStatus?.running && effectiveLocalModel ? (
                   <>
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
                     <span className="text-emerald-300 font-medium truncate">
-                      {t('settings.costSaver.statusReady', { model: ollamaStatus.selected_model })}
+                      {t('settings.costSaver.statusReady', { model: effectiveLocalModel })}
                     </span>
                   </>
                 ) : ollamaStatus?.installed ? (
@@ -1524,6 +1547,68 @@ export const SettingsScreen: React.FC = () => {
                 </button>
               )}
             </div>
+
+            {ollamaStatus?.running && localModelOptions.length > 0 && draft && (
+              <div className="bg-sunken border border-line rounded-lg p-2.5 space-y-1.5">
+                <label className="block text-[11px] font-medium text-zinc-300">
+                  {t('settings.costSaver.modelLabel')}
+                </label>
+                <select
+                  data-testid="cost-saver-model-select"
+                  className={selectClass}
+                  value={draft.cost_saver_model ?? ''}
+                  onChange={(e) => setDraft({ ...draft, cost_saver_model: e.target.value || null })}
+                >
+                  <option value="">
+                    {effectiveAutoModel
+                      ? t('settings.costSaver.modelAuto', { model: effectiveAutoModel })
+                      : t('settings.costSaver.modelAutoShort')}
+                  </option>
+                  {localModelOptions.map((m) => {
+                    const sizeSuffix = m.size_gb != null ? ` (${m.size_gb.toFixed(1)} GB)` : '';
+                    return (
+                      <option key={m.name} value={m.name}>
+                        {`${m.recommended ? '★ ' : ''}${m.name}${sizeSuffix}`}
+                      </option>
+                    );
+                  })}
+                  {draft.cost_saver_model &&
+                    !localModelOptions.some((m) => m.name === draft.cost_saver_model) && (
+                      <option value={draft.cost_saver_model}>{draft.cost_saver_model}</option>
+                    )}
+                </select>
+                <p className="text-[10px] text-zinc-400 leading-relaxed" data-testid="cost-saver-gpu-legend">
+                  {effectiveHasGpu && effectiveVramGb != null
+                    ? effectiveGpuName
+                      ? t('settings.costSaver.gpuStarLegend', { gpu: effectiveGpuName, vram: effectiveVramGb })
+                      : t('settings.costSaver.gpuStarLegendNoName', { vram: effectiveVramGb })
+                    : t('settings.costSaver.cpuStarLegend')}
+                </p>
+                {selectedLocalInfo &&
+                  (selectedLocalInfo.fit === 'heavy' || selectedLocalInfo.fit === 'tight') &&
+                  selectedLocalInfo.estimated_vram_gb != null &&
+                  effectiveVramGb != null && (
+                    <div
+                      data-testid="cost-saver-model-warning"
+                      className="flex items-start gap-1.5 rounded-md bg-amber-500/10 border border-amber-500/30 px-2 py-1.5 text-[10px] text-amber-300 leading-relaxed"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5 text-amber-400" />
+                      <span>
+                        {t(
+                          selectedLocalInfo.fit === 'heavy'
+                            ? 'settings.costSaver.heavyModelWarning'
+                            : 'settings.costSaver.tightModelNote',
+                          {
+                            model: selectedLocalInfo.name,
+                            vramNeeded: selectedLocalInfo.estimated_vram_gb,
+                            gpuVram: effectiveVramGb,
+                          },
+                        )}
+                      </span>
+                    </div>
+                  )}
+              </div>
+            )}
 
             {ollamaStatus?.error && (
               <p className="text-rose-400 text-[11px]">{ollamaStatus.error}</p>
