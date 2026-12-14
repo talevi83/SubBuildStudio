@@ -273,7 +273,8 @@ def image_tokens(model_id: str, resolution: str = "medium") -> int:
 
 
 def request_cost(model_id: str, input_tokens: int, output_tokens: int, day: Optional[date] = None,
-                 flex: bool = False, provider: Optional[str] = None) -> Optional[float]:
+                 flex: bool = False, provider: Optional[str] = None,
+                 key_id: Optional[str] = None, base_url: Optional[str] = None) -> Optional[float]:
     """USD for one request (output_tokens must include thinking tokens). None if unpriced."""
     info = get_model(model_id)
     if info is not None and (provider in (None, "google")):
@@ -289,7 +290,9 @@ def request_cost(model_id: str, input_tokens: int, output_tokens: int, day: Opti
     prov = provider or infer_provider_from_model(model_id)
     if prov is None:
         return None
-    rate_in, rate_out, rate_in_long, rate_out_long, is_local = pricing_for_model(prov, model_id, day=day)
+    rate_in, rate_out, rate_in_long, rate_out_long, is_local = pricing_for_model(
+        prov, model_id, day=day, base_url=base_url, key_id=key_id
+    )
     if is_local:
         return 0.0
     if rate_in is None or rate_out is None:
@@ -548,13 +551,13 @@ _FOREIGN_CROP_TOKENS_2_5 = 258   # a 768px-wide crop is a single tile
 
 
 def _stage_estimate(model: str, thinking: str, requests: int, input_per: int, output_per: int,
-                    flex: bool = False, provider: str = "google") -> Dict[str, Any]:
+                    flex: bool = False, provider: str = "google", key_id: Optional[str] = None) -> Dict[str, Any]:
     from app.core.provider_catalog import estimated_reasoning_tokens
 
     think = estimated_reasoning_tokens(provider, model, thinking)
     input_tokens = requests * input_per
     output_tokens = requests * (output_per + think)
-    per_request = request_cost(model, input_per, output_per + think, flex=flex, provider=provider)
+    per_request = request_cost(model, input_per, output_per + think, flex=flex, provider=provider, key_id=key_id)
     return {
         "provider": provider,
         "model": model,
@@ -604,7 +607,7 @@ def estimate_job_cost(
             g_prov = getattr(g, "provider", "google")
             stages["glossary"] = _stage_estimate(
                 g.model, g.thinking, 1, 350 + segments * _GLOSSARY_TOKENS_PER_SEGMENT, _GLOSSARY_OUTPUT,
-                flex=getattr(g, "flex", False), provider=g_prov)
+                flex=getattr(g, "flex", False), provider=g_prov, key_id=getattr(g, "key_id", None))
         t = app_settings.translation
         t_prov = getattr(t, "provider", "google")
         from app.providers.translation.gemini_provider import default_batch_size_for_model
@@ -615,7 +618,7 @@ def estimate_job_cost(
                         + eff_batch * _TRANSLATION_TOKENS_PER_SEGMENT_IN + 8 * 40)
         stages["translation"] = _stage_estimate(
             t.model, t.thinking, batches, per_batch_in, eff_batch * _TRANSLATION_TOKENS_PER_SEGMENT_OUT,
-            flex=getattr(t, "flex", False), provider=t_prov)
+            flex=getattr(t, "flex", False), provider=t_prov, key_id=getattr(t, "key_id", None))
 
     if detect_onscreen_text and not has_forced_track:
         from app.core.provider_catalog import estimated_image_tokens
@@ -629,7 +632,7 @@ def estimate_job_cost(
         img = estimated_image_tokens(v_prov, v.model, app_settings.vision_media_resolution)
         stages["onscreen"] = _stage_estimate(
             v.model, v.thinking, batches, vision_batch_size * img + _VISION_PROMPT, _VISION_OUTPUT,
-            flex=getattr(v, "flex", False), provider=v_prov)
+            flex=getattr(v, "flex", False), provider=v_prov, key_id=getattr(v, "key_id", None))
         stages["onscreen"]["frames"] = frames
 
     if detect_onscreen_text and not has_forced_track:
@@ -645,7 +648,7 @@ def estimate_job_cost(
             )
             stages["foreign"] = _stage_estimate(
                 v.model, v.thinking, ceil(crops / vision_batch_size), vision_batch_size * img + _VISION_PROMPT, _VISION_OUTPUT,
-                flex=getattr(v, "flex", False), provider=v_prov)
+                flex=getattr(v, "flex", False), provider=v_prov, key_id=getattr(v, "key_id", None))
             stages["foreign"]["frames"] = crops
 
     if sync_lines:

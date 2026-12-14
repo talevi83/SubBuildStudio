@@ -18,7 +18,7 @@ LOG_CHARS = 5000
 
 _SECRET_PATTERNS = [
     re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),                       # Google API keys
-    re.compile(r"sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{16,}"),         # OpenAI / Anthropic keys
+    re.compile(r"sk-(?:or-v1-|ant-|proj-)?[A-Za-z0-9_\-]{16,}"),  # OpenAI / Anthropic / OpenRouter keys
     re.compile(r"hf_[A-Za-z0-9]{20,}"),                           # Hugging Face tokens
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),                    # GitHub tokens
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/\-]{12,}=*"),

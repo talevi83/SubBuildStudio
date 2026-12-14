@@ -37,7 +37,7 @@ describe('FirstRunApiKeyModal', () => {
 
   it('offers every provider and adapts the key link and placeholder to the chosen one', () => {
     const { getByTestId, queryByTestId } = render(<FirstRunApiKeyModal />);
-    for (const prov of ['google', 'openai', 'anthropic', 'ollama']) {
+    for (const prov of ['google', 'openai', 'anthropic', 'openrouter', 'ollama']) {
       expect(getByTestId(`modal-provider-tab-${prov}`)).toBeTruthy();
     }
     expect(getByTestId('modal-apikey-link').getAttribute('href')).toContain('aistudio.google.com');

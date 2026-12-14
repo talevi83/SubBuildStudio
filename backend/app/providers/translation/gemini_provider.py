@@ -421,7 +421,7 @@ def default_batch_size_for_model(provider: str, model_name: str, configured_batc
     is_compact_tier = bool(_COMPACT_MODEL_TAG_RE.search(low))
     if is_compact_tier or prov == "ollama":
         return min(configured_batch_size, COMPACT_DEFAULT_BATCH_SIZE)
-    if prov == "openai":
+    if prov in ("openai", "openrouter"):
         return min(configured_batch_size, CAPABLE_DEFAULT_BATCH_SIZE)
     return configured_batch_size
 

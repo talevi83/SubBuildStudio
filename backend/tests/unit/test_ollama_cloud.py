@@ -1,12 +1,14 @@
-"""Unit tests for Ollama Cloud discovery, metadata parsing, key routing, and thinking controls."""
-import types
+"""Unit tests for Ollama Cloud discovery, pricing/cost estimation, routing, thinking controls, and OpenRouter."""
 from unittest.mock import patch
 
+import httpx
 import pytest
 
 from app.core import model_discovery
+from app.core.model_catalog import UsageTracker, estimate_job_cost, request_cost
 from app.core.provider_catalog import _ollama_param_billions, build_model_entry, infer_provider_from_model
 from app.core.provider_keys import ResolvedProviderKey
+from app.core.user_settings import AppSettings, GeminiCallSettings
 from app.providers.llm import ProviderSpec, client as llm_client, resolve_ollama_secret_key
 
 
@@ -148,3 +150,190 @@ async def test_call_ollama_disables_thinking_on_check_and_retries_400():
             stage="check",
         )
         assert seen_payloads[2]["think"] == "low"
+
+
+def test_ollama_cloud_per_token_pricing_and_estimate_job_cost():
+    local_entry = build_model_entry(
+        "ollama",
+        "qwen2.5:7b",
+        available=True,
+        key_ids=["key_local"],
+        base_url="http://localhost:11434",
+    )
+    assert local_entry["is_local"] is True
+    assert local_entry["input_per_m"] == 0.0
+    assert local_entry["episode_cost_usd"] == 0.0
+
+    for mid, exp_in, exp_out in (
+        ("gemma4:31b", 0.14, 0.40),
+        ("glm-5.3-flash", 0.15, 0.50),
+        ("gpt-oss:120b", 0.15, 0.60),
+    ):
+        ent = build_model_entry(
+            "ollama",
+            mid,
+            available=True,
+            key_ids=["key_cloud"],
+            base_url="https://ollama.com",
+        )
+        assert ent["is_local"] is False
+        assert ent["input_per_m"] == exp_in
+        assert ent["output_per_m"] == exp_out
+        assert ent["episode_cost_usd"] is not None and ent["episode_cost_usd"] > 0
+        assert ent["movie_cost_usd"] is not None and ent["movie_cost_usd"] > ent["episode_cost_usd"]
+
+    model_discovery._cache[("ollama", "key_cloud")] = {
+        "fetched_at": 9999999999.0,
+        "models": [("gemma4:31b", {"base_url": "https://ollama.com"})],
+        "error": None,
+    }
+    model_discovery._cache[("ollama", "key_local")] = {
+        "fetched_at": 9999999999.0,
+        "models": [("qwen2.5:7b", {"base_url": "http://localhost:11434"})],
+        "error": None,
+    }
+    cloud_key = ResolvedProviderKey(
+        id="key_cloud",
+        provider="ollama",
+        label="Cloud",
+        api_key="ol-key",
+        base_url="https://ollama.com",
+        source="vault",
+    )
+    local_key = ResolvedProviderKey(
+        id="key_local",
+        provider="ollama",
+        label="Local",
+        api_key="",
+        base_url="http://localhost:11434",
+        source="vault",
+    )
+
+    def _fake_resolve(prov, *, key_id=None, allow_local_ollama_fallback=True):
+        return cloud_key if key_id == "key_cloud" else local_key
+
+    with patch("app.core.provider_keys.resolve_secret_key", side_effect=_fake_resolve):
+        cloud_settings = AppSettings(
+            translation=GeminiCallSettings(provider="ollama", model="gemma4:31b", key_id="key_cloud"),
+            glossary=GeminiCallSettings(provider="ollama", model="gemma4:31b", key_id="key_cloud"),
+            vision=GeminiCallSettings(provider="ollama", model="gemma4:31b", key_id="key_cloud"),
+        )
+        est = estimate_job_cost(2700.0, True, False, cloud_settings)
+        assert est["stages"]["translation"]["cost_usd"] > 0
+        assert est["stages"]["glossary"]["cost_usd"] > 0
+
+        local_settings = AppSettings(
+            translation=GeminiCallSettings(provider="ollama", model="qwen2.5:7b", key_id="key_local"),
+            glossary=GeminiCallSettings(provider="ollama", model="qwen2.5:7b", key_id="key_local"),
+            vision=GeminiCallSettings(provider="ollama", model="gemma4:31b", key_id="key_cloud"),
+        )
+        est_local = estimate_job_cost(2700.0, True, False, local_settings)
+        assert est_local["stages"]["translation"]["cost_usd"] == 0.0
+        assert est_local["stages"]["glossary"]["cost_usd"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_openrouter_discovery_pricing_and_execution(monkeypatch):
+    class _FakeResponse:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _FakeClient:
+        def __init__(self, auth_status=200):
+            self.auth_status = auth_status
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, headers=None):
+            if url.endswith("/auth/key"):
+                return _FakeResponse(self.auth_status, {"data": {"label": "ok"}})
+            return _FakeResponse(
+                200,
+                {
+                    "data": [
+                        {
+                            "id": "qwen/qwen4-35b-a3b",
+                            "name": "Qwen: Qwen4 35B A3B",
+                            "context_length": 131072,
+                            "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]},
+                            "pricing": {"prompt": "0.00000025", "completion": "0.0000010"},
+                        },
+                        {
+                            "id": "openai/dall-e-3",
+                            "name": "DALL-E 3",
+                            "architecture": {"input_modalities": ["text"], "output_modalities": ["image"]},
+                            "pricing": {"prompt": "0", "completion": "0"},
+                        },
+                    ]
+                },
+            )
+
+    with patch.object(httpx, "AsyncClient", lambda **kw: _FakeClient(auth_status=401)):
+        with pytest.raises(RuntimeError, match="OpenRouter HTTP 401"):
+            await model_discovery._fetch_openrouter_models("bad-key", None)
+
+    with patch.object(httpx, "AsyncClient", lambda **kw: _FakeClient(auth_status=200)):
+        discovered = await model_discovery._fetch_openrouter_models("sk-or-v1-good", None)
+
+    assert len(discovered) == 1
+    mid, meta = discovered[0]
+    assert mid == "qwen/qwen4-35b-a3b"
+    assert meta["input_per_m"] == 0.25
+    assert meta["output_per_m"] == 1.0
+    assert "vision" in meta["capabilities"]
+
+    model_discovery._cache[("openrouter", "key_or")] = {
+        "fetched_at": 9999999999.0,
+        "models": discovered,
+        "error": None,
+    }
+    assert infer_provider_from_model("qwen/qwen4-35b-a3b") == "openrouter"
+    entry = build_model_entry(
+        "openrouter",
+        "qwen/qwen4-35b-a3b",
+        available=True,
+        key_ids=["key_or"],
+        capabilities=meta["capabilities"],
+        display_label=meta["label"],
+        input_per_m=meta["input_per_m"],
+        output_per_m=meta["output_per_m"],
+    )
+    assert entry["label"] == "Qwen: Qwen4 35B A3B"
+    assert entry["input_per_m"] == 0.25
+    assert entry["output_per_m"] == 1.0
+    assert entry["episode_cost_usd"] > 0
+    assert request_cost("qwen/qwen4-35b-a3b", 1_000_000, 1_000_000, provider="openrouter") == pytest.approx(1.25)
+
+    seen = []
+
+    async def _fake_post(url, headers, payload, *, timeout, provider_label):
+        seen.append((url, headers, payload, provider_label))
+        return {
+            "choices": [{"message": {"content": '{"status":"ok"}'}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 20, "cost": 0.00042},
+        }
+
+    usage = UsageTracker()
+    with patch.object(llm_client, "_post_json_with_retry", side_effect=_fake_post):
+        res = await llm_client.call_text_json(
+            ProviderSpec(provider="openrouter", model="qwen/qwen4-35b-a3b", api_key="sk-or-v1-good"),
+            system_instruction='Return JSON {"status":"ok"}.',
+            prompt="Ping",
+            usage=usage,
+            stage="translation",
+        )
+    assert res.provider == "openrouter"
+    assert seen[0][0] == "https://openrouter.ai/api/v1/chat/completions"
+    assert "HTTP-Referer" in seen[0][1]
+    assert seen[0][1]["X-Title"] == "SubBuild Studio"
+    assert seen[0][3] == "OpenRouter"
+    assert usage.stages["translation"].cost_usd == pytest.approx(0.00042)
+

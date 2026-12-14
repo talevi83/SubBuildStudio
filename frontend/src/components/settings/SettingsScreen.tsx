@@ -53,7 +53,7 @@ const UPDATE_SKIP_MESSAGES: Record<string, MessageKey> = {
   frontend_build_failed: 'settings.updater.rolledBackFrontend',
   installer_managed: 'settings.updater.installerManaged',
 };
-const AI_PROVIDERS: AIProvider[] = ['google', 'openai', 'anthropic', 'ollama'];
+const AI_PROVIDERS: AIProvider[] = ['google', 'openai', 'anthropic', 'openrouter', 'ollama'];
 
 function isOllamaCloudKey(k: ProviderKeyRecord): boolean {
   if (k.provider !== 'ollama' || !k.base_url) return false;
@@ -447,9 +447,12 @@ const ModelCard: React.FC<{
   const testId = `model-card-${step}`;
   const activeProvider: AIProvider = value.provider || 'google';
   const [modelSearch, setModelSearch] = useState('');
+  const [ollamaServerFilter, setOllamaServerFilter] = useState('');
   const providerKeys = keys.filter((k) => k.provider === activeProvider);
-  // Strict filtering: only models available to the active key AND capable of this pipeline step
-  const options = filterModelsForStepAndKey(catalog, providers, keys, activeProvider, step, value.key_id);
+  // Strict filtering: only models available to the active key AND capable of this pipeline step;
+  // for Ollama keep Local + Cloud visible together unless the user explicitly chooses a server filter.
+  const filterKeyId = activeProvider === 'ollama' ? (ollamaServerFilter || null) : value.key_id;
+  const options = filterModelsForStepAndKey(catalog, providers, keys, activeProvider, step, filterKeyId);
   const trimmedSearch = modelSearch.trim();
   const searchQuery = trimmedSearch.toLowerCase();
   const filteredOptions = searchQuery
@@ -478,6 +481,9 @@ const ModelCard: React.FC<{
   const handleKeyChange = (nextKeyIdRaw: string) => {
     setModelSearch('');
     const nextKeyId = nextKeyIdRaw || null;
+    if (activeProvider === 'ollama') {
+      setOllamaServerFilter(nextKeyIdRaw);
+    }
     const nextOptions = filterModelsForStepAndKey(catalog, providers, keys, activeProvider, step, nextKeyId);
     const keepCurrent = !!value.model && nextOptions.some((m) => m.id === value.model);
     const picked = nextOptions.find((m) => m.recommended_for?.includes(step)) || nextOptions[0];
@@ -536,6 +542,7 @@ const ModelCard: React.FC<{
               data-testid={`${testId}-provider`}
               onChange={(e) => {
                 setModelSearch('');
+                setOllamaServerFilter('');
                 const nextProv = e.target.value as AIProvider;
                 const best = pickBestModelForProvider(catalog, providers, keys, nextProv, step);
                 const nextModel = best?.id || '';
@@ -596,7 +603,7 @@ const ModelCard: React.FC<{
             <label className="text-[11px] text-zinc-400 space-y-1">
               <span className="block font-medium">{t('settings.keyLabel')}</span>
               <select
-                value={value.key_id || ''}
+                value={activeProvider === 'ollama' ? (ollamaServerFilter || value.key_id || '') : (value.key_id || '')}
                 aria-label={`${title} — ${t('settings.keyLabel')}`}
                 data-testid={`${testId}-key`}
                 onChange={(e) => handleKeyChange(e.target.value)}
@@ -761,7 +768,7 @@ const ModelCard: React.FC<{
           <label className="block text-[11px] text-zinc-400 space-y-1">
             <span className="block font-medium">{t('settings.keyLabel')}</span>
             <select
-              value={value.key_id || ''}
+              value={activeProvider === 'ollama' ? (ollamaServerFilter || value.key_id || '') : (value.key_id || '')}
               aria-label={`${title} — ${t('settings.keyLabel')}`}
               data-testid={`${testId}-key`}
               onChange={(e) => handleKeyChange(e.target.value)}

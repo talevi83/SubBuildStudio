@@ -546,7 +546,7 @@ export const isRtlLanguage = (lang?: string | null) =>
 // Settings, model catalog, pricing
 // ---------------------------------------------------------------------------
 
-export type AIProvider = 'google' | 'openai' | 'anthropic' | 'ollama';
+export type AIProvider = 'google' | 'openai' | 'anthropic' | 'openrouter' | 'ollama';
 export type ThinkingLevel = 'default' | 'off' | 'minimal' | 'low' | 'medium' | 'high';
 export type MediaResolution = 'low' | 'medium' | 'high';
 

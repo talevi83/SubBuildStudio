@@ -7,6 +7,7 @@ export function inferProviderFromModelId(modelId?: string | null): AIProvider | 
   const mid = (modelId || '').trim().toLowerCase().replace(/^models\//, '');
   if (!mid) return undefined;
   if (mid.includes(':') || mid.endsWith('-cloud') || mid.startsWith('gpt-oss')) return 'ollama';
+  if (mid.includes('/')) return 'openrouter';
   if (mid.startsWith('gemini')) return 'google';
   if (
     mid.startsWith('gpt-') ||
@@ -29,6 +30,8 @@ export function providerDisplayName(provider?: string | null): string {
       return 'OpenAI';
     case 'anthropic':
       return 'Claude';
+    case 'openrouter':
+      return 'OpenRouter';
     case 'ollama':
       return 'Ollama';
     default:
@@ -44,6 +47,8 @@ export function providerKeyEnvLabel(provider?: string | null): string {
       return 'OpenAI API:';
     case 'anthropic':
       return 'Anthropic API:';
+    case 'openrouter':
+      return 'OpenRouter API:';
     case 'ollama':
       return 'Ollama:';
     default:

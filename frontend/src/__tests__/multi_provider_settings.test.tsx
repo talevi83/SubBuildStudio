@@ -9,7 +9,7 @@ import { Sidebar } from '../components/layout/Sidebar';
 import { useJobStore } from '../store/useJobStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { api } from '../services/api';
-import type { AppSettings, CatalogModel, ProviderKeyRecord, ProviderSummary } from '../types';
+import type { AIProvider, AppSettings, CatalogModel, ProviderKeyRecord, ProviderSummary } from '../types';
 
 const sampleCatalog: CatalogModel[] = [
   {
@@ -252,6 +252,9 @@ describe('Multi-Provider AI Settings & Key Vault UI', () => {
 
     fireEvent.click(view.getByTestId('provider-tab-anthropic'));
     expect((view.getByTestId('settings-apikey-link') as HTMLAnchorElement).href).toContain('console.anthropic.com/settings/keys');
+
+    fireEvent.click(view.getByTestId('provider-tab-openrouter'));
+    expect((view.getByTestId('settings-apikey-link') as HTMLAnchorElement).href).toContain('openrouter.ai/keys');
 
     // Switch to Ollama tab and verify Cloud preset updates endpoint URL & key issuance link
     fireEvent.click(view.getByTestId('provider-tab-ollama'));
@@ -634,6 +637,27 @@ describe('Multi-Provider AI Settings & Key Vault UI', () => {
     const mixedCatalog: CatalogModel[] = [
       ...sampleCatalog.filter((m) => m.provider !== 'ollama'),
       {
+        id: 'qwen/qwen4-35b-a3b',
+        provider: 'openrouter',
+        label: 'Qwen4 35B A3B',
+        family: 'openrouter',
+        preview: false,
+        available: true,
+        key_ids: ['key_openrouter'],
+        is_local: false,
+        thinking: ['default'],
+        default_level: 'default',
+        input_per_m: 0.25,
+        output_per_m: 1.0,
+        episode_cost_usd: 0.045,
+        movie_cost_usd: 0.12,
+        supports_media_resolution: false,
+        tasks: ['translation', 'glossary', 'vision'],
+        recommended_for: ['translation', 'glossary', 'vision'],
+        warnings_by_task: {},
+        supports_flex: false,
+      },
+      {
         id: 'qwen2.5:7b',
         provider: 'ollama',
         label: 'qwen2.5:7b',
@@ -721,6 +745,16 @@ describe('Multi-Provider AI Settings & Key Vault UI', () => {
     const mixedKeys: ProviderKeyRecord[] = [
       ...sampleKeys.filter((k) => k.provider !== 'ollama'),
       {
+        id: 'key_openrouter',
+        provider: 'openrouter',
+        label: 'OpenRouter Main',
+        masked_key: 'sk-or-••••wxyz',
+        has_key: true,
+        base_url: null,
+        is_default: true,
+        source: 'vault',
+      },
+      {
         id: 'key_ollama_local',
         provider: 'ollama',
         label: 'Local Ollama',
@@ -741,8 +775,15 @@ describe('Multi-Provider AI Settings & Key Vault UI', () => {
         source: 'vault',
       },
     ];
-    const mixedProviders: Partial<Record<'google' | 'openai' | 'anthropic' | 'ollama', ProviderSummary>> = {
+    const mixedProviders: Partial<Record<AIProvider, ProviderSummary>> = {
       ...sampleProviders,
+      openrouter: {
+        provider: 'openrouter',
+        configured: true,
+        key_count: 1,
+        default_key_id: 'key_openrouter',
+        discovered: true,
+      },
       ollama: {
         provider: 'ollama',
         configured: true,
@@ -791,9 +832,10 @@ describe('Multi-Provider AI Settings & Key Vault UI', () => {
     expect(trSelect.value).toBe('qwen4');
     expect(searchInput.value).toBe('');
 
-    // Selecting gemma4:31b auto-binds the Cloud key and shows Ollama Cloud pricing label
+    // Selecting gemma4:31b auto-binds the Cloud key WITHOUT hiding Local Ollama models (qwen2.5:7b stays visible!)
     fireEvent.change(trSelect, { target: { value: 'gemma4:31b' } });
     expect((view.getByTestId('model-card-translation-key') as HTMLSelectElement).value).toBe('key_ollama_cloud');
+    expect(Array.from(trSelect.options).map((o) => o.value)).toContain('qwen2.5:7b');
     expect(view.getByTestId('model-card-translation-pricing').textContent).toContain('Ollama Cloud');
 
     // Switching Vision to Ollama immediately exposes Cloud-only vision models (Local has none)
@@ -805,6 +847,12 @@ describe('Multi-Provider AI Settings & Key Vault UI', () => {
     // Filtering Translation explicitly by Local Ollama narrows models strictly to qwen2.5:7b
     fireEvent.change(view.getByTestId('model-card-translation-key'), { target: { value: 'key_ollama_local' } });
     expect(Array.from(trSelect.options).map((o) => o.value)).toEqual(['qwen2.5:7b']);
+
+    // Switching Glossary to OpenRouter exposes Qwen4 35B A3B with live pricing
+    fireEvent.change(view.getByTestId('model-card-glossary-provider'), { target: { value: 'openrouter' } });
+    const glSelect = view.getByTestId('model-card-glossary-model') as HTMLSelectElement;
+    expect(Array.from(glSelect.options).map((o) => o.value)).toEqual(['qwen/qwen4-35b-a3b']);
+    expect(view.getByTestId('model-card-glossary-benchmarks').textContent).toContain('$0.045');
 
     // Save passes the auto-bound Cloud key_id for Vision
     const saveBtn = view.container.querySelector('button svg.lucide-save')?.closest('button') as HTMLButtonElement;
