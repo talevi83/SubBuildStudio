@@ -77,6 +77,12 @@ class Settings(BaseSettings):
     sync_detect_burned_in: bool = True
     sync_burned_in_fps: float = 5.0
 
+    # Embedded Dual-Source Subtitle Pivot (uses embedded tracks + optional local .srt overrides)
+    enable_dual_source_pivot: bool = True
+    # Complementary Slavic (RU/PL) gender anchor for 1st-person past/adjective & EN_ONLY gaps alongside AR
+    enable_dual_source_secondary_anchor: bool = True
+    dual_source_fallback_languages: List[str] = ["ar", "ru", "pl", "es", "fr"]
+
     # Subtitle Rules
     max_chars_per_line: int = 42
     max_cps_warning: float = 20.0

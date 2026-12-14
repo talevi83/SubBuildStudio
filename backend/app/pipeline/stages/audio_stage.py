@@ -158,6 +158,68 @@ async def extract_audio_track(
         )
 
 
+async def ensure_audio_extracted(
+    ctx: PipelineContext,
+    on_progress: Optional[ProgressCallback] = None,
+) -> str:
+    """Extract 16kHz mono WAV once on demand if not already present on disk."""
+    if ctx.audio_wav_path and Path(ctx.audio_wav_path).is_file():
+        if not getattr(ctx, "raw_audio_wav_path", None):
+            ctx.raw_audio_wav_path = ctx.audio_wav_path
+        ctx.dual_source_audio_deferred = False
+        return ctx.audio_wav_path
+
+    is_sliced = getattr(ctx, "range_start", None) is not None or getattr(ctx, "range_end", None) is not None
+    wav_name = f"{ctx.job_id}.slice.wav" if is_sliced else f"{ctx.job_id}.wav"
+    output_wav = settings.storage_dir / "audio" / wav_name
+    output_wav.parent.mkdir(parents=True, exist_ok=True)
+
+    stream = next((s for s in ctx.audio_streams if s.index == ctx.selected_audio_stream), None)
+    channels = stream.channels if stream else 2
+
+    from app.services.smart_audio_map import resolve_audio_modes
+
+    _, c_mode = resolve_audio_modes(
+        vocal_isolation=bool(getattr(ctx, "vocal_isolation", False)),
+        vocal_isolation_mode=getattr(ctx, "vocal_isolation_mode", None),
+        comms_boost=bool(getattr(ctx, "comms_boost", False)),
+        comms_boost_mode=getattr(ctx, "comms_boost_mode", None),
+    )
+    effective_global_comms = (c_mode == "on")
+
+    async def _percent(pct: float) -> None:
+        if on_progress:
+            await on_progress(pct, None, None, f"Extracting audio... {pct:.0f}%", None)
+
+    await extract_audio_track(
+        video_path=ctx.video_path,
+        output_wav_path=str(output_wav),
+        audio_stream_index=ctx.selected_audio_stream,
+        channels=channels,
+        duration=ctx.duration,
+        on_percent=_percent,
+        ctx=ctx,
+        comms_boost=effective_global_comms,
+        start_time=getattr(ctx, "range_start", None),
+        end_time=getattr(ctx, "range_end", None),
+    )
+
+    ctx.audio_wav_path = str(output_wav)
+    ctx.raw_audio_wav_path = str(output_wav)
+    ctx.dual_source_audio_deferred = False
+    if on_progress:
+        notes = []
+        if channels >= 6:
+            notes.append("dialogue-focused surround downmix")
+        if effective_global_comms:
+            notes.append("tactical comms boost")
+        elif c_mode == "auto":
+            notes.append("clean base for Smart Audio Map")
+        suffix = f" ({', '.join(notes)})" if notes else ""
+        await on_progress(100.0, None, None, f"Audio extraction completed{suffix}", None)
+    return str(output_wav)
+
+
 class AudioExtractionStage(PipelineStage):
     """Pipeline stage for extracting 16kHz mono WAV from the selected audio stream."""
 
@@ -211,7 +273,33 @@ class AudioExtractionStage(PipelineStage):
         if on_progress:
             await on_progress(0.0, None, None, "Starting audio extraction...", None)
 
-        if ctx.use_embedded_subtitles and not ctx.sync_cues and ctx.subtitle_streams:
+        dual_source_requested = bool(
+            settings.enable_dual_source_pivot and getattr(ctx, "enable_dual_source_pivot", False)
+        )
+        if dual_source_requested and not ctx.sync_cues:
+            if ctx.subtitle_streams:
+                await self._load_sdh_speakers(ctx)
+            ctx.dual_source_audio_deferred = True
+            logger.info(
+                "Dual-Source Pivot active — deferring audio WAV extraction until needed "
+                "(audio sync or ASR fallback)."
+            )
+            if on_progress:
+                await on_progress(
+                    100.0,
+                    None,
+                    0.0,
+                    "Subtitles-first mode — audio extraction skipped (will extract only if needed)",
+                    None,
+                )
+            return
+
+        if (
+            ctx.use_embedded_subtitles
+            and not dual_source_requested
+            and not ctx.sync_cues
+            and ctx.subtitle_streams
+        ):
             from app.pipeline.embedded_tracks import pick_dialogue_track, extract_dialogue_track
             from app.utils.languages import language_code
 
@@ -269,50 +357,4 @@ class AudioExtractionStage(PipelineStage):
         if ctx.subtitle_streams and not ctx.sync_cues:
             await self._load_sdh_speakers(ctx)
 
-        is_sliced = getattr(ctx, "range_start", None) is not None or getattr(ctx, "range_end", None) is not None
-        wav_name = f"{ctx.job_id}.slice.wav" if is_sliced else f"{ctx.job_id}.wav"
-        output_wav = settings.storage_dir / "audio" / wav_name
-        output_wav.parent.mkdir(parents=True, exist_ok=True)
-
-        stream = next((s for s in ctx.audio_streams if s.index == ctx.selected_audio_stream), None)
-        channels = stream.channels if stream else 2
-
-        from app.services.smart_audio_map import resolve_audio_modes
-
-        _, c_mode = resolve_audio_modes(
-            vocal_isolation=bool(getattr(ctx, "vocal_isolation", False)),
-            vocal_isolation_mode=getattr(ctx, "vocal_isolation_mode", None),
-            comms_boost=bool(getattr(ctx, "comms_boost", False)),
-            comms_boost_mode=getattr(ctx, "comms_boost_mode", None),
-        )
-        effective_global_comms = (c_mode == "on")
-
-        async def _percent(pct: float) -> None:
-            if on_progress:
-                await on_progress(pct, None, None, f"Extracting audio... {pct:.0f}%", None)
-
-        await extract_audio_track(
-            video_path=ctx.video_path,
-            output_wav_path=str(output_wav),
-            audio_stream_index=ctx.selected_audio_stream,
-            channels=channels,
-            duration=ctx.duration,
-            on_percent=_percent,
-            ctx=ctx,
-            comms_boost=effective_global_comms,
-            start_time=getattr(ctx, "range_start", None),
-            end_time=getattr(ctx, "range_end", None),
-        )
-
-        ctx.audio_wav_path = str(output_wav)
-        ctx.raw_audio_wav_path = str(output_wav)
-        if on_progress:
-            notes = []
-            if channels >= 6:
-                notes.append("dialogue-focused surround downmix")
-            if effective_global_comms:
-                notes.append("tactical comms boost")
-            elif c_mode == "auto":
-                notes.append("clean base for Smart Audio Map")
-            suffix = f" ({', '.join(notes)})" if notes else ""
-            await on_progress(100.0, None, None, f"Audio extraction completed{suffix}", None)
+        await ensure_audio_extracted(ctx, on_progress=on_progress)
